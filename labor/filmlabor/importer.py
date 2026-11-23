@@ -61,8 +61,10 @@ def sources() -> list[dict]:
 
 def choose_folder() -> str | None:
     """Ordner-Auswahl des Mac (Finder-Dialog)."""
-    r = subprocess.run(["osascript", "-e",
-                        'POSIX path of (choose folder with prompt "Ordner mit RAW-Bildern wählen")'],
+    # Der Dialog wählt Ordner, Bilder darin erscheinen nur grau. Deshalb sagt der Text, wie es geht.
+    prompt = ("Choose the folder with your RAW files: open it, then click the blue button." if marke.SPRACHE == "en"
+              else "Ordner mit RAW-Bildern wählen: Ordner öffnen, dann den blauen Knopf klicken.")
+    r = subprocess.run(["osascript", "-e", f'POSIX path of (choose folder with prompt "{prompt}")'],
                        capture_output=True, text=True)
     path = r.stdout.strip()
     if r.returncode != 0 or not path:
