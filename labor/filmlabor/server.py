@@ -134,8 +134,11 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/import/laden":
                 return self._json(importer.laden_stand())
             if p == "/api/camera":
-                c = next((x for x in cardmod.find_cards() if (x / "FILMCAM").is_dir()), None)
-                return self._json(camera_app.state(c))
+                try:
+                    c = next((x for x in cardmod.find_cards() if (x / "FILMCAM").is_dir()), None)
+                    return self._json(camera_app.state(c))
+                except Exception as e:  # noqa: BLE001  (die Ansicht zeigt den Grund statt endlos „Lade …“)
+                    return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 500)
             if p == "/compare":
                 return self._send(compare.render(q["roll"], int(q["n"]), q["film"], q.get("engine", "spektrafilm")),
                                   "image/jpeg")

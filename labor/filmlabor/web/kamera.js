@@ -1,10 +1,17 @@
 "use strict";
 // Filmlabor – Kamera-App: Versionen mit „Was ist neu“, Installation per USB.
 
-let CAM = null, camSig = "", camTimer = null, camLogOpen = false, camShowAll = false;
+let CAM = null, camSig = "", camTimer = null, camLogOpen = false, camShowAll = false, camErr = null;
 
 async function loadCam(force) {
-  let c; try { c = await api("/api/camera"); } catch (e) { return; }
+  let c, err = null;
+  try { c = await api("/api/camera"); if (!c || !Array.isArray(c.versions)) err = c?.error || "Unerwartete Antwort vom Labor."; }
+  catch (e) { err = "Das Labor antwortet nicht. Läuft es noch?"; }
+  if (err) {                       // nicht endlos „Lade …“ zeigen, sondern den Grund
+    if (err !== camErr) { camErr = err; camSig = ""; if (view === "camapp" && $("#modal").hidden) keepScroll(render); }
+    return;
+  }
+  if (camErr) { camErr = null; force = true; }
   const sig = JSON.stringify(c);
   if (sig === camSig && !force) return;
   const before = CAM?.job; camSig = sig; CAM = c;
@@ -47,6 +54,9 @@ function camJobHtml(j) {
 }
 
 function camHtml() {
+  if (camErr && !CAM) return `<div class="topbar"><div class="titles"><h1>Kamera-App</h1></div></div><div class="content camwrap">
+    <div class="card camjob"><div class="jhead err">${ic("x")}<b>Die Kamera-App lässt sich gerade nicht anzeigen.</b>
+      <span class="note">${esc(camErr)}</span><button class="btn" data-camretry>Nochmal versuchen</button></div></div></div>`;
   if (!CAM) return `<div class="topbar"><div class="titles"><h1>Kamera-App</h1></div></div><div class="content"><div class="empty"><p>Lade …</p></div></div>`;
   const vs = CAM.versions; const newest = vs[0];
   const running = CAM.job && CAM.job.state === "läuft";
@@ -99,6 +109,7 @@ async function camInstall(version) {
   if (ok) camRun("install", version);
 }
 function bindCam(m) {
+  const rt = $("[data-camretry]", m); if (rt) rt.onclick = () => loadCam(true);
   const ci = $("[data-caminfo]", m); if (ci) ci.onclick = () => camRun("info");
   $$("[data-caminst]", m).forEach(b => b.onclick = () => camInstall(b.dataset.caminst));
   const ad = $("[data-camadmin]", m); if (ad) ad.onclick = () => camRun(CAM.job.action, CAM.job.version, true);
