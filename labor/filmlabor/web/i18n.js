@@ -26,6 +26,8 @@ const I18N = (() => {
     if (core in EN) return EN[core];
     const nums = [];
     const k1 = core.replace(NUM, m => (nums.push(m), "#"));
+    // Englisch schreibt Dezimalpunkt statt Komma (0,5 → 0.5)
+    for (let i = 0; i < nums.length; i++) if (/^\d+,\d+$/.test(nums[i])) nums[i] = nums[i].replace(",", ".");
     if (nums.length && k1 in EN) { let i = 0; return EN[k1].replace(/#/g, () => nums[i++] ?? "#"); }
     const quoted = [];
     const k2 = k1.replace(QUOTED, (m, q) => (quoted.push(q), "„#“"));
@@ -44,7 +46,8 @@ const I18N = (() => {
   function tr(text) {
     if (lang !== "en" || !text) return text;
     const core = text.replace(/\s+/g, " ").trim();
-    if (!core || !/[A-Za-zÄÖÜäöüß]/.test(core)) return text;
+    if (!core) return text;
+    if (!/[A-Za-zÄÖÜäöüß]/.test(core)) return text.replace(/(\d),(\d)/g, "$1.$2");   // nur Zahlen: Dezimalpunkt
     const hit = lookup(core);
     if (hit == null) {
       if (!done.has(core)) (GERMAN.test(core) ? missing : rest).add(core);

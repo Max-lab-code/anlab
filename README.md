@@ -1,6 +1,17 @@
 # Anlab
 
-**A film lab on your Mac.** Anlab develops your digital RAW files the way a lab develops film: with the color, grain and halation of real film stocks.
+**Turn a digital camera back into a film camera.**
+
+Anlab started with one wish: to take pictures again the way it felt with film. No screen to check after every shot, no endless retakes, just a roll with 36 exposures and the surprise when the prints come back from the lab.
+
+Anlab does this in two parts that work together:
+
+- **On the camera:** a companion app turns the **Sony RX100 III** into a "film camera". You load a film from your film bag, you have 36 exposures, there is no image review, and at the end you rewind. You just shoot, undisturbed.
+- **On your Mac:** Anlab is the lab. It packs the film bag onto the SD card, develops the exposed rolls like real film and hands them back in a sealed photo envelope.
+
+Along the way you can try many different film stocks, and in the **lab workbench** you can follow every step of the process, from exposure to the negative, the enlarger, the print and the scan.
+
+No RX100 III? Anlab also develops RAW files from other cameras, so you can use the lab on its own.
 
 *film modeling powered by [spektrafilm](https://github.com/andreavolpato/spektrafilm)*
 
@@ -8,22 +19,29 @@
 
 ---
 
-## What it does
+## The analog workflow
 
-- **Develop RAWs as film:** pick a film stock, and Anlab runs your RAWs through a physical model of film and print paper. It includes color negative, slide and black-and-white film.
+1. **Pack your film bag:** choose films from the catalog (Portra, Gold, Ektar, Velvia, CineStill and more). Anlab writes them to the SD card.
+2. **Shoot:** in the camera app you pick a film from the bag and take up to 36 pictures. There is no image review. A light meter needle helps you expose for the film. You can change rolls at any time and finish them later.
+3. **Bring the roll to the lab:** put the SD card into your Mac. Anlab develops each roll as the film you shot it on.
+4. **Open the envelope:** the roll comes back sealed. Open it and flip through the prints one by one, like picking up film from the lab.
+
+## What the lab does
+
+- **Develops RAWs as film:** Anlab runs your RAWs through a physical model of film and print paper: the colors, grain and halation of real film stocks. It covers color negative, slide and black-and-white film.
 - **Two film engines:**
   - **spektrafilm** by Andrea Volpato, a spectral simulation of film and paper.
-  - **Anlab's own simulation**, built from manufacturer data sheets and general physics.
-- **Photo envelope:** a newly developed roll arrives sealed. Open it and look through the prints one by one, like picking up film from the lab.
-- **Compare films:** see the same negative as a different film stock.
-- **Sort and export:** stars, flags, cropping and zoom. Export to Apple Photos or a folder.
-- **Sony RX100 III film camera (optional):** a companion camera app turns the RX100 III into a "film camera" with a film bag, 36 exposures and no preview. Anlab packs the film bag onto the SD card, develops the rolls and installs the camera app.
+  - **Anlab's own datasheet simulation**, built from manufacturer data sheets and general physics.
+- **Lab workbench:** take one frame through the whole process step by step: the scene, the latent image in the three layers, the dyes after development, the negative on the light table, the enlarger, the print and the scan. At each station you have the controls a real lab has: exposure, push/pull development, color separation, grain, halation, filter head, print exposure and photo paper. Characteristic curves and spectral charts show what happens behind it.
+- **Compare films:** see the same negative as a different film stock, side by side or with a slider.
+- **Sort and export:** stars, flags, cropping and zoom. Export to Apple Photos or to a folder.
+- **Camera app installation:** install and update the RX100 III camera app directly from Anlab.
 
 Anlab runs locally on your Mac (only at `127.0.0.1`). Your photos never leave your computer.
 
 ## Requirements
 
-- A Mac with Apple silicon
+- A Mac with Apple silicon or Intel (tested on Apple silicon)
 - About 4 GB of free space for the setup
 
 ## Setup
@@ -50,11 +68,14 @@ sh scripts/anlab.sh stop
 
 ## How to use it
 
-1. **Import RAWs:** choose a memory card or a folder with RAW files. Each import becomes a roll.
+1. **Import RAWs:** choose a memory card or a folder with RAW files (ARW, DNG, CR2, CR3, NEF, RAF, ORF, RW2, PEF, SRW). Each import becomes a roll. Files that are only in iCloud are downloaded when needed.
 2. **Pick a film:** every film comes with a short note on what it's good for (light, subjects, tips).
 3. **Open the envelope:** the roll comes back sealed. Flip through the prints, give stars, keep or reject.
 4. **Compare films:** press `V` to see the same negative as other films, side by side or with a slider.
-5. **Export:** to Apple Photos (one album per roll) or as copies into a folder.
+5. **Lab workbench:** open a frame in the workbench (sidebar, or from the loupe) to follow it from exposure to scan and adjust it like in a darkroom.
+6. **Export:** to Apple Photos (one album per roll) or as copies into a folder.
+
+With the RX100 III: use **Pack film bag** before you go out and **Develop SD card** when you come back.
 
 Two film engines are available: **spektrafilm** (default) and the **datasheet simulation**, which is built from manufacturer data sheets. You can switch per roll with “Redevelop”.
 
