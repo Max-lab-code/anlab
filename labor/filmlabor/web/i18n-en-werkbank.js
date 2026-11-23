@@ -300,8 +300,9 @@ I18N.add({
     "Which simulation computes the image. Datasheet: built from the manufacturers' data sheets, every step traceable. spektrafilm: the model the lab normally develops with (colors from spektrafilm, grain and sharpness from the lab). Compare: both side by side with the same sliders.",
   "Der Film, mit dem das Bild aufgenommen „wird“. Jeder Film hat eigene Kennlinien, Empfindlichkeiten und Farbstoffe aus seinem Datenblatt. Das RAW bleibt dasselbe.":
     "The film the picture is “taken” on. Each film has its own curves, sensitivities and dyes from its data sheet. The RAW stays the same.",
-  "Rechengröße (lange Bildseite). 1000 px ist schnell; 2000 oder 3000 px zeigen beim Zoomen mehr Details wie Korn, dauern aber länger.":
-    "Working size (long side). 1000 px is fast; 2000 or 3000 px show more detail such as grain when zoomed, but take longer.",
+  "Rechengröße (lange Bildseite). 1000 px ist am schnellsten; größere Stufen bis zur vollen Auflösung zeigen beim Zoomen mehr Details wie Korn, dauern aber länger. Regler des Vergrößerers und des Papiers sind auch groß schnell.":
+    "Working size (long side). 1000 px is fastest; larger sizes up to full resolution show more detail such as grain when zoomed, but take longer. Enlarger and paper sliders stay quick even at large sizes.",
+  "Voll": "Full",
   "Alle Regler zurück auf die Werte des Films.": "Reset all sliders to the film's values.",
   "Rechte Spalte mit Station, Kurven und Reglern ein- oder ausblenden (Taste R).": "Show or hide the right column with station, curves and sliders (key R).",
   "Ein anderes Bild aus dem Filmarchiv in die Werkbank legen.": "Put another frame from your archive on the workbench.",
@@ -310,6 +311,7 @@ I18N.add({
   "Schieber: Ziehen bewegt die Trennlinie (links Eigene, rechts spektrafilm). Shift + Ziehen verschiebt den Ausschnitt.":
     "Slider: dragging moves the dividing line (left datasheet, right spektrafilm). Shift + drag pans the view.",
 }, [
+  [/^(.+) \(nur Eigene\)$/, (m, f) => `${T(f)} (datasheet only)`],
   [/^(.+) · zum Film$/, (m, p) => `${T(p)} · matches the film`],
   [/^(Eigene|spektrafilm): (.+)$/, (m, e, x) => `${e === "Eigene" ? "Datasheet" : e}: ${T(x)}`],
   [/^(Eigene|spektrafilm) · (.+)$/, (m, e, x) => `${e === "Eigene" ? "Datasheet" : e} · ${T(x)}`],

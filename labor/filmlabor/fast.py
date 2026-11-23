@@ -190,6 +190,27 @@ def _px_um(width: int) -> float:
     return 36000.0 / width
 
 
+_POOL = None
+
+
+def _pool():
+    """Threads für die Unschärfe je Farbkanal: scipy gibt dabei die Python-Sperre frei, die drei
+    Kanäle laufen also wirklich gleichzeitig (etwa dreimal schneller, Ergebnis bitgleich)."""
+    global _POOL
+    if _POOL is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="unschaerfe")
+    return _POOL
+
+
+def blur_channels(img: np.ndarray, sigma: float) -> np.ndarray:
+    """Wie gaussian_filter(img, (sigma, sigma, 0)), die Kanäle parallel."""
+    from scipy.ndimage import gaussian_filter
+    out = np.empty_like(img)
+    list(_pool().map(lambda c: gaussian_filter(img[..., c], sigma, output=out[..., c]), range(img.shape[2])))
+    return out
+
+
 def _resize(ch: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     from PIL import Image
     return np.asarray(Image.fromarray(np.ascontiguousarray(ch, dtype=np.float32), "F").resize(size, Image.BILINEAR))
@@ -208,13 +229,12 @@ def add_halation(img_lin: np.ndarray, strength=(0.05, 0.015, 0.0), sigma_um: flo
     k = max(1, int(sigma / 3))
     small_size = (max(1, w // k), max(1, h // k))
     out = img_lin.copy()
-    for c in range(3):
-        if strength[c] <= 0:
-            continue
+
+    def saum(c):
         src = _resize(img_lin[..., c], small_size) if k > 1 else img_lin[..., c]
         blur = gaussian_filter(src, sigma / k) + 0.5 * gaussian_filter(src, 2.5 * sigma / k)
-        if k > 1:
-            blur = _resize(blur, (w, h))
+        return c, (_resize(blur, (w, h)) if k > 1 else blur)
+    for c, blur in _pool().map(saum, [c for c in range(3) if strength[c] > 0]):   # Kanäle parallel
         # Energie bleibt erhalten (wie halation_renormalize in spektrafilm)
         out[..., c] = (out[..., c] + strength[c] * blur / 1.5) / (1.0 + strength[c])
     return out
@@ -243,7 +263,7 @@ def add_grain(img: np.ndarray, iso: int, amount: float = 1.0, seed: int | None =
     y = img.mean(axis=2)
     mid = (4.0 * y * (1.0 - y))[..., None] ** 0.8
     chroma = rng.standard_normal((h, w, 3), dtype=np.float32)
-    chroma = gaussian_filter(chroma, (sigma, sigma, 0))
+    chroma = blur_channels(chroma, sigma)
     chroma /= max(float(chroma.std()), 1e-6)
     # Farbnegativ: jede Schicht hat eigene Farbstoffwolken, daher deutlicher Farbanteil
     out += strength * mid * (0.75 * lum[..., None] + 0.6 * chroma)
@@ -252,9 +272,7 @@ def add_grain(img: np.ndarray, iso: int, amount: float = 1.0, seed: int | None =
 
 def sharpen(img: np.ndarray, amount: float = 0.35, radius_px: float = 1.2) -> np.ndarray:
     """Leichte Kantenschärfe wie beim Labor-Scan (und den Entwickler-Kanteneffekten)."""
-    from scipy.ndimage import gaussian_filter
-
-    blur = gaussian_filter(img, (radius_px, radius_px, 0))
+    blur = blur_channels(img, radius_px)
     return np.clip(img + amount * (img - blur), 0.0, 1.0)
 
 

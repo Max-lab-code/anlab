@@ -13,8 +13,13 @@ Regler, die man dort auch in der Hand hätte:
 Diafilme haben keinen Abzug: Nach der Entwicklung folgt das Dia auf dem Leuchttisch, dann der Scan.
 
 Gerechnet wird mit genau den Funktionen der eigenen Simulation (eigen/engine.py), auf
-WERKBANK_SIZE Pixel verkleinert, damit Regler schnell antworten. Die Zwischenbilder liegen
-im Speicher (die letzten paar Läufe) und werden über /werkbank/bild ausgeliefert.
+WERKBANK_SIZE Pixel verkleinert, damit Regler schnell antworten. Schnell bleibt es, weil
+- die Bilder der Stationen erst gerechnet werden, wenn die Oberfläche sie abruft (_Lazy):
+  man sieht immer nur eine Station,
+- der Film-Teil (bis zum fertigen Negativ) im Speicher bleibt (_film_teil): Regler des
+  Vergrößerers und des Papiers rechnen nur noch Abzug und Scan neu,
+- 3D-Tabellen mit dem parallelen Kern der eigenen Simulation (eg.apply) nachgeschlagen werden.
+Die Bilder werden über /werkbank/bild ausgeliefert.
 """
 
 from __future__ import annotations
@@ -31,7 +36,9 @@ from . import compare, develop
 from .eigen import engine as eg, katalog, material, spektrum as sp
 
 WERKBANK_SIZE = 1000
-SIZES = (1000, 2000, 3000)                # wählbare Rechengröße (lange Seite): schnell … Detail zum Zoomen
+SIZES = (1000, 2000, 3000, 4000, 6000)    # wählbare Rechengröße (lange Seite): schnell … volle Auflösung
+MAX_RUNS = 6                              # so viele Läufe bleiben abrufbar
+_film_cache: dict[str, tuple] = {}        # je Simulation: (Schlüssel, Film-Teil) des letzten Laufs
 _lock = threading.Lock()
 _runs: "OrderedDict[str, dict]" = OrderedDict()
 _source: tuple[str, np.ndarray, dict] | None = None
@@ -135,13 +142,74 @@ def _load(roll_id: str, number: int, size: int = WERKBANK_SIZE) -> tuple[np.ndar
 
 # ----- Bilder der Stufen ------------------------------------------------------------------
 
+class _Lazy:
+    """Bild einer Station, erst gerechnet, wenn die Oberfläche es abruft. Man sieht meist nur
+    eine Station; die übrigen kosten so nichts. Einmal gerechnet, bleibt das JPEG gespeichert."""
+    __slots__ = ("fn", "data", "lock")
+
+    def __init__(self, fn):
+        self.fn, self.data, self.lock = fn, None, threading.Lock()
+
+    def __call__(self) -> bytes:
+        with self.lock:
+            if self.data is None:
+                self.data = self.fn()
+                self.fn = None                 # Zwischenbilder freigeben
+            return self.data
+
+
+def _enc(lin: np.ndarray) -> np.ndarray:
+    """sRGB-Kodierung für die Anzeige, in float32 (schneller als spektrum.srgb_encode)."""
+    lin = np.clip(np.asarray(lin, np.float32), 0.0, 1.0)
+    return np.where(lin <= 0.0031308, lin * np.float32(12.92),
+                    np.float32(1.055) * np.power(lin, np.float32(1 / 2.4)) - np.float32(0.055))
+
+
 def _jpeg(lin: np.ndarray, encoded: bool = False) -> bytes:
-    img = lin if encoded else sp.srgb_encode(np.clip(lin, 0.0, 1.0))
+    img = lin if encoded else _enc(lin)
     return develop.jpeg_bytes(np.asarray(img, np.float32), quality=88)
 
 
 def _gray(v: np.ndarray) -> bytes:
-    return develop.jpeg_bytes(np.repeat(np.clip(v, 0, 1)[..., None], 3, axis=2).astype(np.float32), quality=88)
+    v = np.clip(np.asarray(v, np.float32), 0, 1)
+    return develop.jpeg_bytes(np.repeat(v[..., None], 3, axis=2), quality=88)
+
+
+def _stufe(stufen: list, key: str, titel: str, text: str, werte: list, imgs: list) -> None:
+    """imgs: [(Beschriftung, _Lazy oder bytes)]."""
+    stufen.append({"key": key, "titel": titel, "text": text, "werte": werte,
+                   "bilder": [{"label": label, "k": f"{key}{i}", "_data": data} for i, (label, data) in enumerate(imgs)]})
+
+
+def _store(engine: str, stufen: list) -> str:
+    """Lauf ablegen. Nicht abgerufene Bilder älterer Läufe derselben Simulation werden
+    verworfen (sie halten große Zwischenbilder im Speicher)."""
+    run_id = uuid.uuid4().hex[:12]
+    for old in _runs.values():
+        if old["engine"] == engine:
+            for k, v in list(old["bilder"].items()):
+                if isinstance(v, _Lazy) and v.data is None:
+                    del old["bilder"][k]
+    bilder = {}
+    for st in stufen:
+        for b in st["bilder"]:
+            bilder[b["k"]] = b.pop("_data")
+            b["url"] = f"/werkbank/bild?id={run_id}&k={b['k']}"
+    _runs[run_id] = {"engine": engine, "bilder": bilder}
+    while len(_runs) > MAX_RUNS:
+        _runs.popitem(last=False)
+    return run_id
+
+
+def _film_teil(engine: str, key: tuple, make):
+    """Film-Teil (bis zum Negativ) aus dem Speicher, wenn sich nur Regler des Abzugs geändert haben."""
+    hit = _film_cache.get(engine)
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    _film_cache.pop(engine, None)              # Speicher des alten Teils zuerst freigeben
+    teil = make()
+    _film_cache[engine] = (key, teil)
+    return teil
 
 
 @lru_cache(maxsize=None)
@@ -156,8 +224,9 @@ def _single_dye_table(daten: str, layer: int) -> np.ndarray:
 
 
 def _lookup1(table: np.ndarray, v: np.ndarray) -> np.ndarray:
-    idx = np.clip(v / eg.A_MAX * 255.0, 0, 255)
-    i0 = np.floor(idx).astype(int)
+    table = np.asarray(table, np.float32)
+    idx = np.clip(np.asarray(v, np.float32) * np.float32(255.0 / eg.A_MAX), 0, 255)
+    i0 = idx.astype(np.int32)
     i1 = np.minimum(i0 + 1, 255)
     t = (idx - i0)[..., None]
     return table[i0] * (1 - t) + table[i1] * t
@@ -182,22 +251,36 @@ def _negative_light_table(daten: str, light: str) -> np.ndarray:
     return np.log10(rgb).reshape(n, n, n, 3).astype(np.float32)
 
 
+def _apply3(table: np.ndarray, v: np.ndarray, hi: float) -> np.ndarray:
+    """Trilinear in einer 3D-Tabelle (log10) über 0 … hi, Ergebnis linear. Paralleler Kern der
+    eigenen Simulation (eg.apply), viel schneller als scipy.map_coordinates."""
+    v = np.asarray(v, np.float32)
+    shape = v.shape
+    img = v if v.ndim == 3 else v.reshape(-1, 1, 3)
+    out = eg.apply(img, table, 0.0, hi, False)
+    return np.power(np.float32(10.0), out).reshape(shape)
+
+
 def _lookup3(table: np.ndarray, am: np.ndarray) -> np.ndarray:
     """Trilinear in der 33³-Tabelle (log), Ergebnis linear."""
-    from scipy.ndimage import map_coordinates
-    n = table.shape[0]
-    c = np.clip(am / eg.A_MAX * (n - 1), 0, n - 1)
-    flat = c.reshape(-1, 3).T
-    out = np.stack([map_coordinates(table[..., k], flat, order=1, mode="nearest") for k in range(3)], axis=-1)
-    return (10.0 ** out).reshape(am.shape)
+    return _apply3(table, am, eg.A_MAX)
 
 
 # ----- Lauf -------------------------------------------------------------------------------
 
+def _src_key(roll_id: str, number: int, size) -> tuple:
+    """Welches Bild in welcher Größe (Teil des Schlüssels für den Film-Teil im Speicher)."""
+    return (_source[0] if _source is not None else None, roll_id, number, _size(size))
+
+
+def _size(size) -> int:
+    return min(SIZES, key=lambda v: abs(v - int(size)))
+
+
 def run(roll_id: str, number: int, film_id: str, regler: dict, engine: str = "eigen", size: int = WERKBANK_SIZE) -> dict:
     """Ein Bild mit einem Film durch alle Stufen. Ergebnis: Stufen mit Text, Werten und Bild-URLs.
     engine: "eigen" (eigene Simulation) oder "spektrafilm"."""
-    from .fast import add_halation, sharpen
+    from .fast import sharpen
 
     if engine == "spektrafilm":
         return run_spektrafilm(roll_id, number, film_id, regler, size)
@@ -206,58 +289,18 @@ def run(roll_id: str, number: int, film_id: str, regler: dict, engine: str = "ei
     r = _clean(regler, film_id)
     t0 = time.time()
     with _lock:
-        img, meta, adjust = _load(roll_id, number, min(SIZES, key=lambda v: abs(v - int(size))))
+        img, meta, adjust = _load(roll_id, number, _size(size))
         cfg = _config(film_id, r)
         neg = material.film(cfg["daten"])
         slide = neg.kind == "dia"
-        img = develop.lab_color_balance(img.copy())
-        deviation = float(meta["bias_ev"]) if meta.get("program") != 1 and meta.get("bias_ev") is not None \
-            else develop.measure_deviation_eigen(img)
-        cal = develop.calibration_for(meta.get("model"))
-        if not slide:
-            deviation -= develop.night_lift_ev(meta) + adjust
-        dev = 0.0 if slide else round(deviation * 3) / 3
-        film_ev = cal + dev
         a = r["aufnahme_ev"]
-        x = img * np.float32(2.0 ** (a - dev))
-        if slide:
-            x = x * np.float32(2.0 ** adjust)
-        h, w = x.shape[:2]
-        stufen, bilder = [], {}
-
-        def stufe(key, titel, text, werte, imgs):
-            for i, (label, data) in enumerate(imgs):
-                bilder[f"{key}{i}"] = data
-            stufen.append({"key": key, "titel": titel, "text": text, "werte": werte,
-                           "bilder": [{"label": label, "k": f"{key}{i}"} for i, (label, _) in enumerate(imgs)]})
-
-        # 1. Motiv
-        scene = np.asarray(x * np.float32(2.0 ** film_ev), np.float32) @ sp.prophoto_to_srgb().T.astype(np.float32)
-        stufe("motiv", "Motiv", "Das Licht der Szene, wie es durch das Objektiv auf den Film fällt (aus dem RAW, mit dem "
-              "Farbausgleich des Labors). Noch ganz ohne Film: Helle Stellen sind hier einfach abgeschnitten.",
-              [f"Belichtung gegenüber dem Belichtungsmesser: {a:+.1f} Blenden".replace(".", ","),
-               f"Lichtart des Films: {'Kunstlicht 3200 K' if cfg['licht'] == '3200K' else 'Tageslicht'}"],
-              [("Szene", _jpeg(scene))])
-
-        # Halation und Belichtung je Schicht
-        strength, radius = cfg["halation"]
-        xh = add_halation(x * np.float32(2.0 ** film_ev), strength, radius) * np.float32(2.0 ** -film_ev)
-        log_h = eg.scene_to_log_h(xh, cfg, film_ev)
-        g = eg._gray_log_h(neg, eg.iso_shift(cfg)) + film_ev * eg.LOG2
-        lat = [(_gray((log_h[..., i] - g + 2.4) / 3.6)) for i in range(3)]
-        stufe("belichtung", "Belichtung", "Das latente Bild: In jeder der drei Schichten hat das Licht Silberkörner "
-              "verändert, sichtbar ist noch nichts. Hell = viel Licht. Die Schichten sehen verschiedene Farben: "
-              "die oberste Blau, die mittlere Grün, die unterste Rot. Rote Dinge sind deshalb nur in der Rotschicht hell. "
-              "Auch der Lichthof entsteht hier: Licht, das an der Filmrückseite zurückgeworfen wird.",
-              [f"Lichthof: {r['lichthof']:.1f} × der Stärke des Films".replace(".", ",")],
-              [("Blauempfindliche Schicht", lat[0]), ("Grünempfindliche Schicht", lat[1]),
-               ("Rotempfindliche Schicht", lat[2])])
-
-        # 2. Entwicklung: Farbstoffe je Schicht, Korn
-        am = eg.develop_layers(log_h, cfg, eg.DIR_RADIUS_UM / (36000.0 / w))
+        key = (_src_key(roll_id, number, size), film_id, adjust, a, r["lichthof"], r["entwicklung"], r["farbtrennung"],
+               r["korn"] if eg.GRAIN_MODELL == "negativ" else None)
+        F = _film_teil("eigen", key, lambda: _eigen_film(img, meta, adjust, cfg, neg, slide, r))
+        film_ev, dev, deviation, cal, am = F["film_ev"], F["dev"], F["deviation"], F["cal"], F["am"]
+        h, w = am.shape[:2]
+        stufen: list = []
         grain = r["korn"] * eg.grain_amount(cfg, deviation)
-        if r["korn"] > 0 and eg.GRAIN_MODELL == "negativ":
-            am = eg.add_grain(am, cfg, seed=7, amount=grain)
 
         def scan_grain(img_out):
             """Korn auf dem fertigen Abzug (eg.GRAIN_MODELL == "abzug"), wie im Labor."""
@@ -265,9 +308,22 @@ def run(roll_id: str, number: int, film_id: str, regler: dict, engine: str = "ei
                 from .fast import add_grain as print_grain
                 return print_grain(img_out, int(cfg["iso"]), amount=grain, seed=7)
             return img_out
-        am = np.maximum(am + eg.tone_offset(cfg), 0.0)
-        names = ("Gelb (aus der Blauschicht)", "Purpur (aus der Grünschicht)", "Blaugrün (aus der Rotschicht)")
-        dyes = [(names[i], _jpeg(_lookup1(_single_dye_table(cfg["daten"], i), am[..., i]))) for i in range(3)]
+
+        # 1. Motiv
+        _stufe(stufen, "motiv", "Motiv", "Das Licht der Szene, wie es durch das Objektiv auf den Film fällt (aus dem RAW, mit dem "
+               "Farbausgleich des Labors). Noch ganz ohne Film: Helle Stellen sind hier einfach abgeschnitten.",
+               [f"Belichtung gegenüber dem Belichtungsmesser: {a:+.1f} Blenden".replace(".", ","),
+                f"Lichtart des Films: {'Kunstlicht 3200 K' if cfg['licht'] == '3200K' else 'Tageslicht'}"],
+               [("Szene", F["szene"])])
+        _stufe(stufen, "belichtung", "Belichtung", "Das latente Bild: In jeder der drei Schichten hat das Licht Silberkörner "
+               "verändert, sichtbar ist noch nichts. Hell = viel Licht. Die Schichten sehen verschiedene Farben: "
+               "die oberste Blau, die mittlere Grün, die unterste Rot. Rote Dinge sind deshalb nur in der Rotschicht hell. "
+               "Auch der Lichthof entsteht hier: Licht, das an der Filmrückseite zurückgeworfen wird.",
+               [f"Lichthof: {r['lichthof']:.1f} × der Stärke des Films".replace(".", ",")],
+               [("Blauempfindliche Schicht", F["lat"][0]), ("Grünempfindliche Schicht", F["lat"][1]),
+                ("Rotempfindliche Schicht", F["lat"][2])])
+
+        # 2. Entwicklung
         if slide:
             text = ("Umkehrentwicklung: Zuerst wird das Silberbild entwickelt, dann der Rest belichtet und farbig "
                     "entwickelt. Wo viel Licht war, bleibt wenig Farbstoff: Das Dia ist gleich ein Positiv.")
@@ -277,36 +333,31 @@ def run(roll_id: str, number: int, film_id: str, regler: dict, engine: str = "ei
                     "Nachbarschichten: Das trennt die Farben und betont Kanten."
                     + (" Das Korn kommt von den einzelnen Farbstoffwolken." if eg.GRAIN_MODELL == "negativ" else
                        " Das Korn wird, wie im Labor, erst im Scan sichtbar gemacht (Station 7)."))
-        stufe("entwicklung", "Entwicklung", text,
-              [f"Entwicklung: {r['entwicklung']:.2f} × Gradation{' (Push)' if r['entwicklung'] > 1.02 else ' (Pull)' if r['entwicklung'] < 0.98 else ''}".replace(".", ","),
-               f"Farbtrennung (DIR): {r['farbtrennung']:.1f} ×".replace(".", ","),
-               f"Korn: {r['korn']:.1f} × (Print Grain Index {cfg['korn']})".replace(".", ",")],
-              dyes)
+        names = ("Gelb (aus der Blauschicht)", "Purpur (aus der Grünschicht)", "Blaugrün (aus der Rotschicht)")
+        _stufe(stufen, "entwicklung", "Entwicklung", text,
+               [f"Entwicklung: {r['entwicklung']:.2f} × Gradation{' (Push)' if r['entwicklung'] > 1.02 else ' (Pull)' if r['entwicklung'] < 0.98 else ''}".replace(".", ","),
+                f"Farbtrennung (DIR): {r['farbtrennung']:.1f} ×".replace(".", ","),
+                f"Korn: {r['korn']:.1f} × (Print Grain Index {cfg['korn']})".replace(".", ",")],
+               [(names[i], F["dyes"][i]) for i in range(3)])
 
         # 3. Negativ bzw. Dia auf dem Leuchttisch
-        box = _lookup3(_negative_light_table(cfg["daten"], "leuchttisch"), am)
         if slide:
-            m, _, flare = eg.scan_params(cfg)
-            log_xyz = eg.apply(am, eg.lut_view(cfg["daten"]), 0.0, eg.A_MAX, False)
-            box_img = eg.finish(log_xyz, m, 1.0, flare)
-            stufe("negativ", "Dia", "Das fertige Dia auf dem Leuchttisch: hell, wo viel Licht war, in natürlichen Farben.",
-                  [], [("Dia auf dem Leuchttisch", _jpeg(box_img, encoded=True))])
-        else:
-            base = float(_lookup3(_negative_light_table(cfg["daten"], "leuchttisch"), np.zeros((1, 3)))[0].mean())
-            gray = neg.status_from_amounts(eg._gray_amounts(neg, eg.iso_shift(cfg)))[0]
-            stufe("negativ", "Negativ", "Das fertige Negativ auf dem Leuchttisch: hell und dunkel vertauscht, Farben in "
-                  "ihren Gegenfarben. Die orange Grundfärbung ist die Farbmaske: Sie gleicht die Nebenfarben der "
-                  "Farbstoffe aus und wird beim Abzug weggefiltert.",
-                  [f"Dichte Mittelgrau (Blau/Grün/Rot): {gray[0]:.2f} / {gray[1]:.2f} / {gray[2]:.2f}".replace(".", ","),
-                   f"Dichte der Maske: {neg.dmin_status[0]:.2f} / {neg.dmin_status[1]:.2f} / {neg.dmin_status[2]:.2f}".replace(".", ",")],
-                  [("Negativ auf dem Leuchttisch", _jpeg(np.clip(box * (0.92 / base), 0, 1)))])
-
-        if slide:
+            log_xyz = F["log_xyz"]
+            _stufe(stufen, "negativ", "Dia", "Das fertige Dia auf dem Leuchttisch: hell, wo viel Licht war, in natürlichen Farben.",
+                   [], [("Dia auf dem Leuchttisch", F["box"])])
             m, scale, flare = eg.scan_params(cfg)
-            out = scan_grain(sharpen(eg.finish(log_xyz, m, scale, flare).astype(np.float32), eg.SCAN_SHARPEN))
-            stufe("scan", "Scan", "Das Dia, gescannt: klarer Film = Weiß des Scans, leicht geschärft.", [],
-                  [("Scan", develop.jpeg_bytes(out, quality=90))])
+            _stufe(stufen, "scan", "Scan", "Das Dia, gescannt: klarer Film = Weiß des Scans, leicht geschärft.", [],
+                   [("Scan", _Lazy(lambda: develop.jpeg_bytes(
+                       scan_grain(sharpen(eg.finish(log_xyz, m, scale, flare).astype(np.float32), eg.SCAN_SHARPEN)), quality=90)))])
         else:
+            gray = F["gray"]
+            _stufe(stufen, "negativ", "Negativ", "Das fertige Negativ auf dem Leuchttisch: hell und dunkel vertauscht, Farben in "
+                   "ihren Gegenfarben. Die orange Grundfärbung ist die Farbmaske: Sie gleicht die Nebenfarben der "
+                   "Farbstoffe aus und wird beim Abzug weggefiltert.",
+                   [f"Dichte Mittelgrau (Blau/Grün/Rot): {gray[0]:.2f} / {gray[1]:.2f} / {gray[2]:.2f}".replace(".", ","),
+                    f"Dichte der Maske: {neg.dmin_status[0]:.2f} / {neg.dmin_status[1]:.2f} / {neg.dmin_status[2]:.2f}".replace(".", ",")],
+                   [("Negativ auf dem Leuchttisch", F["box"])])
+
             # 4. Vergrößerer
             filters, _ = eg._filter_pack(cfg["daten"], cfg["licht"], round(eg.iso_shift(cfg), 4), cfg["papier"])
             user = np.array([r["filter_y"], r["filter_m"], r["filter_c"]]) / 100.0     # Dichte je Kanal B, G, R
@@ -314,50 +365,102 @@ def run(roll_id: str, number: int, film_id: str, regler: dict, engine: str = "ei
             cc = np.round((total.max() - total) * 100).astype(int)
             print_ev = film_ev + (a if r["ausgleich"] else 0.0)
             offset = eg.paper_offset(cfg, print_ev, develop.PRINT_EXPOSURE, -r["abzug_ev"] * eg.LOG2)
-            proj = _lookup3(_negative_light_table(cfg["daten"], "lampe"), am)
-            # Filterkopf als Faktor je Farbe (genähert: Gelb nimmt Blau, Purpur Grün, Blaugrün Rot)
-            proj = proj * (10.0 ** (total - total.max()))[::-1][None, None, :]
-            pmax = float(np.percentile(proj.mean(axis=2), 99.5))
-            stufe("vergroesserer", "Vergrößerer", "Die Lampe (Halogen, 3200 K) leuchtet durch den Filterkopf und das "
-                  "Negativ auf das Fotopapier. So sieht das projizierte Bild auf dem Grundbrett aus. Mit den Filtern "
-                  "stellt man die Farbe ein (mehr Gelb = Abzug weniger gelb, mehr Purpur = weniger purpur), mit der "
-                  "Belichtungszeit die Helligkeit (länger = dunkler).",
-                  [f"Filterkopf gesamt: Gelb {cc[0]} · Purpur {cc[1]} · Blaugrün {cc[2]} (CC)",
-                   f"davon Ihre Korrektur: Gelb {r['filter_y']:+.0f} · Purpur {r['filter_m']:+.0f} · Blaugrün {r['filter_c']:+.0f}",
-                   f"Belichtungszeit: {2.0 ** -r['abzug_ev']:.2f} × der Normzeit".replace(".", ",")
-                   + ("" if r["ausgleich"] else " (ohne Ausgleich der Aufnahmebelichtung)")],
-                  [("Projektion auf dem Grundbrett", _jpeg(np.clip(proj / max(pmax, 1e-6) * 0.9, 0, 1)))])
+            daten = cfg["daten"]
 
-            # 5. Abzug
+            def projektion():
+                proj = _lookup3(_negative_light_table(daten, "lampe"), am)
+                # Filterkopf als Faktor je Farbe (genähert: Gelb nimmt Blau, Purpur Grün, Blaugrün Rot)
+                proj = proj * (10.0 ** (total - total.max()))[::-1][None, None, :].astype(np.float32)
+                pmax = float(np.percentile(proj.mean(axis=2), 99.5))
+                return _jpeg(np.clip(proj / max(pmax, 1e-6) * 0.9, 0, 1))
+            _stufe(stufen, "vergroesserer", "Vergrößerer", "Die Lampe (Halogen, 3200 K) leuchtet durch den Filterkopf und das "
+                   "Negativ auf das Fotopapier. So sieht das projizierte Bild auf dem Grundbrett aus. Mit den Filtern "
+                   "stellt man die Farbe ein (mehr Gelb = Abzug weniger gelb, mehr Purpur = weniger purpur), mit der "
+                   "Belichtungszeit die Helligkeit (länger = dunkler).",
+                   [f"Filterkopf gesamt: Gelb {cc[0]} · Purpur {cc[1]} · Blaugrün {cc[2]} (CC)",
+                    f"davon Ihre Korrektur: Gelb {r['filter_y']:+.0f} · Purpur {r['filter_m']:+.0f} · Blaugrün {r['filter_c']:+.0f}",
+                    f"Belichtungszeit: {2.0 ** -r['abzug_ev']:.2f} × der Normzeit".replace(".", ",")
+                    + ("" if r["ausgleich"] else " (ohne Ausgleich der Aufnahmebelichtung)")],
+                   [("Projektion auf dem Grundbrett", _Lazy(projektion))])
+
+            # 5. Abzug (gebraucht für Abzug und Scan)
             log_e = eg.apply(am, eg.lut_enlarger(cfg), 0.0, eg.A_MAX, False) + np.float32(offset)
             log_e = log_e - np.float32(user)[None, None, :]
             pa = eg.paper_layers(log_e, cfg["papier"])
             log_xyz = eg.apply(pa, eg.lut_view(cfg["papier"]), 0.0, eg.PAPER_A_MAX, False)
+            del log_e, pa
             m, scale, flare = eg.scan_params(cfg)
             pap = material.paper(cfg["papier"])
-            stufe("abzug", "Abzug", "Das Fotopapier hat dieselben drei Schichten wie der Film und bildet wieder "
-                  "Gelb, Purpur und Blaugrün, diesmal aus dem Negativ: Aus dem Negativ wird ein Positiv. Hier unter "
-                  "Normlicht, bezogen auf ein perfekt weißes Blatt; Papierweiß ist deshalb leicht grau.",
-                  [f"Papier: {PAPER_NAMES.get(cfg['papier'], cfg['papier'])}",
-                   f"Papier: Dichte Weiß {pap.dmin_status.mean():.2f}, tiefstes Schwarz {np.mean([c.dmax for c in pap.curves]):.2f}".replace(".", ",")],
-                  [("Abzug unter Normlicht", _jpeg(eg.finish(log_xyz, m, 1.0, flare), encoded=True))])
+            _stufe(stufen, "abzug", "Abzug", "Das Fotopapier hat dieselben drei Schichten wie der Film und bildet wieder "
+                   "Gelb, Purpur und Blaugrün, diesmal aus dem Negativ: Aus dem Negativ wird ein Positiv. Hier unter "
+                   "Normlicht, bezogen auf ein perfekt weißes Blatt; Papierweiß ist deshalb leicht grau.",
+                   [f"Papier: {PAPER_NAMES.get(cfg['papier'], cfg['papier'])}",
+                    f"Papier: Dichte Weiß {pap.dmin_status.mean():.2f}, tiefstes Schwarz {np.mean([c.dmax for c in pap.curves]):.2f}".replace(".", ",")],
+                   [("Abzug unter Normlicht", _Lazy(lambda: _jpeg(eg.finish(log_xyz, m, 1.0, flare), encoded=True)))])
 
             # 6. Scan
-            out = scan_grain(sharpen(eg.finish(log_xyz, m, scale, flare).astype(np.float32), eg.SCAN_SHARPEN))
-            stufe("scan", "Scan", "Der Abzug, gescannt wie im Labor: Papierweiß wird zum hellen Weiß des Scans, "
-                  "dazu eine leichte Schärfung. Das ist das fertige Bild.", [],
-                  [("Scan", develop.jpeg_bytes(out, quality=90))])
+            _stufe(stufen, "scan", "Scan", "Der Abzug, gescannt wie im Labor: Papierweiß wird zum hellen Weiß des Scans, "
+                   "dazu eine leichte Schärfung. Das ist das fertige Bild.", [],
+                   [("Scan", _Lazy(lambda: develop.jpeg_bytes(
+                       scan_grain(sharpen(eg.finish(log_xyz, m, scale, flare).astype(np.float32), eg.SCAN_SHARPEN)), quality=90)))])
 
         kurven = _kurven_eigen(film_id, r, cal, dev)
-        run_id = uuid.uuid4().hex[:12]
-        _runs[run_id] = bilder
-        while len(_runs) > 6:
-            _runs.popitem(last=False)
-    for s in stufen:
-        for b in s["bilder"]:
-            b["url"] = f"/werkbank/bild?id={run_id}&k={b['k']}"
+        run_id = _store("eigen", stufen)
     return {"ok": True, "id": run_id, "stufen": stufen, "regler": r, "dia": slide, "engine": "eigen",
             "sekunden": round(time.time() - t0, 1), "size": [w, h], "kurven": kurven}
+
+
+def _eigen_film(img: np.ndarray, meta: dict, adjust: float, cfg: dict, neg, slide: bool, r: dict) -> dict:
+    """Film-Teil der eigenen Simulation: Belichtung, Entwicklung, Negativ. Hängt nur von Bild,
+    Film und den Reglern Belichtung, Lichthof, Entwicklung, Farbtrennung (und Korn im Negativ) ab."""
+    from .fast import add_halation
+
+    img = develop.lab_color_balance(img.copy())
+    deviation = float(meta["bias_ev"]) if meta.get("program") != 1 and meta.get("bias_ev") is not None \
+        else develop.measure_deviation_eigen(img)
+    cal = develop.calibration_for(meta.get("model"))
+    if not slide:
+        deviation -= develop.night_lift_ev(meta) + adjust
+    dev = 0.0 if slide else round(deviation * 3) / 3
+    film_ev = cal + dev
+    a = r["aufnahme_ev"]
+    x = img * np.float32(2.0 ** (a - dev))
+    del img
+    if slide:
+        x = x * np.float32(2.0 ** adjust)
+
+    scene = np.asarray(x * np.float32(2.0 ** film_ev), np.float32) @ sp.prophoto_to_srgb().T.astype(np.float32)
+    szene = _Lazy(lambda: _jpeg(scene))
+
+    strength, radius = cfg["halation"]
+    xh = add_halation(x * np.float32(2.0 ** film_ev), strength, radius) * np.float32(2.0 ** -film_ev)
+    del x
+    log_h = eg.scene_to_log_h(xh, cfg, film_ev)
+    del xh
+    g = eg._gray_log_h(neg, eg.iso_shift(cfg)) + film_ev * eg.LOG2
+    layers = [np.asarray(log_h[..., i], np.float32) for i in range(3)]
+    lat = [_Lazy(lambda v=layers[i]: _gray((v - g + 2.4) / 3.6)) for i in range(3)]
+
+    am = eg.develop_layers(log_h, cfg, eg.DIR_RADIUS_UM / (36000.0 / log_h.shape[1]))
+    del log_h
+    if r["korn"] > 0 and eg.GRAIN_MODELL == "negativ":
+        am = eg.add_grain(am, cfg, seed=7, amount=r["korn"] * eg.grain_amount(cfg, deviation))
+    am = np.maximum(am + eg.tone_offset(cfg), 0.0).astype(np.float32)
+    daten = cfg["daten"]
+    dyes = [_Lazy(lambda i=i: _jpeg(_lookup1(_single_dye_table(daten, i), am[..., i]))) for i in range(3)]
+
+    teil = {"film_ev": film_ev, "dev": dev, "deviation": deviation, "cal": cal, "am": am,
+            "szene": szene, "lat": lat, "dyes": dyes}
+    if slide:
+        m, _, flare = eg.scan_params(cfg)
+        log_xyz = eg.apply(am, eg.lut_view(daten), 0.0, eg.A_MAX, False)
+        teil["log_xyz"] = log_xyz
+        teil["box"] = _Lazy(lambda: _jpeg(eg.finish(log_xyz, m, 1.0, flare), encoded=True))
+    else:
+        base = float(_lookup3(_negative_light_table(daten, "leuchttisch"), np.zeros((1, 3)))[0].mean())
+        teil["gray"] = neg.status_from_amounts(eg._gray_amounts(neg, eg.iso_shift(cfg)))[0]
+        teil["box"] = _Lazy(lambda: _jpeg(np.clip(_lookup3(_negative_light_table(daten, "leuchttisch"), am) * (0.92 / base), 0, 1)))
+    return teil
 
 
 # ----- Kurven für die Diagramme der Werkbank ------------------------------------------------
@@ -521,17 +624,13 @@ def _sf_profile(name: str):
 
 
 def _sf_lookup3(table: np.ndarray, d: np.ndarray) -> np.ndarray:
-    from scipy.ndimage import map_coordinates
-    n = table.shape[0]
-    c = np.clip(np.nan_to_num(d) / SF_DMAX * (n - 1), 0, n - 1)
-    flat = c.reshape(-1, 3).T
-    out = np.stack([map_coordinates(table[..., k], flat, order=1, mode="nearest") for k in range(3)], axis=-1)
-    return (10.0 ** out).reshape(d.shape)
+    return _apply3(table, np.nan_to_num(np.asarray(d, np.float32)), SF_DMAX)
 
 
 def _sf_lookup1(table: np.ndarray, v: np.ndarray) -> np.ndarray:
-    idx = np.clip(np.nan_to_num(v) / SF_DMAX * 255.0, 0, 255)
-    i0 = np.floor(idx).astype(int)
+    table = np.asarray(table, np.float32)
+    idx = np.clip(np.nan_to_num(np.asarray(v, np.float32)) * np.float32(255.0 / SF_DMAX), 0, 255)
+    i0 = idx.astype(np.int32)
     i1 = np.minimum(i0 + 1, 255)
     t = (idx - i0)[..., None]
     return table[i0] * (1 - t) + table[i1] * t
@@ -575,10 +674,8 @@ def _sf_pipeline(st, r: dict, paper: str, cal: float, dev: float, slide: bool):
 
 def run_spektrafilm(roll_id: str, number: int, film_id: str, regler: dict, size: int = WERKBANK_SIZE) -> dict:
     """Wie run(), aber mit spektrafilm (volle Simulation mit Korn, Lichthof, DIR-Kupplern)."""
-    from spektrafilm import init_params
-    from spektrafilm.runtime.params_builder import digest_params
-    from spektrafilm.runtime.pipeline import SimulationPipeline
     from .films import stock_for
+    from .fast import add_grain as print_grain, sharpen
 
     st = stock_for(film_id)
     if not st.film_profile or st.eigen_only:
@@ -586,127 +683,159 @@ def run_spektrafilm(roll_id: str, number: int, film_id: str, regler: dict, size:
     r = _clean(regler, film_id)
     t0 = time.time()
     with _lock:
-        img, meta, adjust = _load(roll_id, number, min(SIZES, key=lambda v: abs(v - int(size))))
-        img = develop.lab_color_balance(img.copy())
+        img, meta, adjust = _load(roll_id, number, _size(size))
         slide = bool(st.positive)
-        deviation = float(meta["bias_ev"]) if meta.get("program") != 1 and meta.get("bias_ev") is not None \
-            else develop.measure_deviation(img)
         cal = develop.calibration_for(meta.get("model"))
-        if not slide:
-            deviation -= develop.night_lift_ev(meta) + adjust
-        dev = 0.0 if slide else deviation
         a = r["aufnahme_ev"]
         comp = a if (r["ausgleich"] and not slide) else 0.0          # den Teil gleicht das Labor aus
         paper = SF_PAPERS.get(r["papier"], st.print_profile)
-        pipe = _sf_pipeline(st, r, paper, cal, dev, slide)
+        key = (_src_key(roll_id, number, size), film_id, adjust, a, comp, r["lichthof"], r["entwicklung"], r["farbtrennung"])
+        F = _film_teil("spektrafilm", key, lambda: _sf_film(st, img, meta, adjust, r, paper, cal, comp, slide))
+        dev, deviation = F["dev"], F["deviation"]
+        pipe = F["pipe"] if F["paper"] == paper and F["print"] == _sf_print_key(r) else _sf_pipeline(st, r, paper, cal, dev, slide)
         rd = _clean({}, film_id)
         ref_key = (film_id, rd["papier"], round(cal, 3), round(dev, 3), slide)
         if ref_key not in _SF_DEFAULT:
             _SF_DEFAULT.clear()
             _SF_DEFAULT[ref_key] = _sf_pipeline(st, rd, SF_PAPERS.get(rd["papier"], st.print_profile), cal, dev, slide)
         ref_pipe = _SF_DEFAULT[ref_key]
-        p = None
-        x = (img * np.float32(2.0 ** (a - comp - dev))).astype(np.float32)
-        h, w = x.shape[:2]
+        cmy = F["cmy"]
+        h, w = cmy.shape[:2]
         gray = np.full((16, 16, 3), 0.184 * 2.0 ** (-comp - dev), np.float32)   # Mittelgrau, normal belichtet
-        from .fast import add_grain as print_grain, add_halation, sharpen
-        # Lichthof wie im Labor (fast.develop_fast), im Licht auf dem Film
-        strength = st.tweaks.get("film_render.halation.halation_strength", (0.05, 0.015, 0.0))
-        sigma = st.tweaks.get("film_render.halation.halation_first_sigma_um", (65.0,))[0]
-        fe = cal + dev + comp
-        x = add_halation(x * np.float32(2.0 ** fe), tuple(float(v) * r["lichthof"] for v in strength), sigma) \
-            * np.float32(2.0 ** -fe)
         grain_amount = r["korn"] * float(np.clip(2.0 ** (-0.35 * deviation), 0.6, 2.0))
 
         def finish_scan(out):
             out = sharpen(np.clip(out, 0, 1).astype(np.float32))
             return print_grain(out, int(st.iso), amount=grain_amount, seed=7) if r["korn"] > 0 else out
-        stufen, bilder = [], {}
+        stufen: list = []
 
-        def stufe(key, titel, text, werte, imgs):
-            for i, (label, data) in enumerate(imgs):
-                bilder[f"{key}{i}"] = data
-            stufen.append({"key": key, "titel": titel, "text": text, "werte": werte,
-                           "bilder": [{"label": label, "k": f"{key}{i}"} for i, (label, _) in enumerate(imgs)]})
+        _stufe(stufen, "motiv", "Motiv", "Das Licht der Szene, wie es durch das Objektiv auf den Film fällt (aus dem RAW, mit dem "
+               "Farbausgleich des Labors). Gerechnet mit spektrafilm.",
+               [f"Belichtung gegenüber dem Belichtungsmesser: {a:+.1f} Blenden".replace(".", ","),
+                f"Film: {st.film_profile}"], [("Szene", F["szene"])])
+        _stufe(stufen, "belichtung", "Belichtung", "Das latente Bild in den drei Schichten (blau-, grün-, rotempfindlich), "
+               "noch unsichtbar. Hell = viel Licht. Der Lichthof um helle Lichter kommt (wie im Labor) vom Labor-Code.",
+               [f"Lichthof: {r['lichthof']:.1f} ×".replace(".", ",")],
+               [("Blauempfindliche Schicht", F["lat"][0]), ("Grünempfindliche Schicht", F["lat"][1]),
+                ("Rotempfindliche Schicht", F["lat"][2])])
+        names = ("Gelb (aus der Blauschicht)", "Purpur (aus der Grünschicht)", "Blaugrün (aus der Rotschicht)")
+        _stufe(stufen, "entwicklung", "Entwicklung",
+               "Umkehrentwicklung: Wo viel Licht war, bleibt wenig Farbstoff." if slide else
+               "Der Farbentwickler bildet Gelb, Purpur und Blaugrün. spektrafilm rechnet dabei die DIR-Kuppler "
+               "(Hemmung zwischen den Schichten). Das Korn kommt, wie im Labor, erst im Scan dazu (Station 7).",
+               [f"Entwicklung: {r['entwicklung']:.2f} × Gradation".replace(".", ","),
+                f"Farbtrennung (DIR): {r['farbtrennung']:.1f} ×".replace(".", ","),
+                "Korn: aus" if r["korn"] == 0 else f"Korn: {r['korn']:.1f} ×".replace(".", ",")],
+               [(names[i], F["dyes"][i]) for i in range(3)])
 
-        scene = np.asarray(x * np.float32(2.0 ** (cal + dev + comp)), np.float32) @ sp.prophoto_to_srgb().T.astype(np.float32)
-        stufe("motiv", "Motiv", "Das Licht der Szene, wie es durch das Objektiv auf den Film fällt (aus dem RAW, mit dem "
-              "Farbausgleich des Labors). Gerechnet mit spektrafilm.",
-              [f"Belichtung gegenüber dem Belichtungsmesser: {a:+.1f} Blenden".replace(".", ","),
-               f"Film: {st.film_profile}"], [("Szene", _jpeg(scene))])
-
-        log_e = pipe.process(x, collect="log_e_film")
-        g = pipe.process(gray, collect="log_e_film")[8, 8]
         order = (2, 1, 0)                                            # spektrafilm: R, G, B → hier B, G, R
-        lat = [_gray((log_e[..., c] - g[c] + 2.4) / 3.6) for c in order]
-        stufe("belichtung", "Belichtung", "Das latente Bild in den drei Schichten (blau-, grün-, rotempfindlich), "
-              "noch unsichtbar. Hell = viel Licht. Der Lichthof um helle Lichter kommt (wie im Labor) vom Labor-Code.",
-              [f"Lichthof: {r['lichthof']:.1f} ×".replace(".", ",")],
-              [("Blauempfindliche Schicht", lat[0]), ("Grünempfindliche Schicht", lat[1]),
-               ("Rotempfindliche Schicht", lat[2])])
-
-        cmy = pipe.process(log_e, inject="log_e_film", collect="cmy_film")
-        names = {2: "Gelb (aus der Blauschicht)", 1: "Purpur (aus der Grünschicht)", 0: "Blaugrün (aus der Rotschicht)"}
-        dyes = [(names[c], _jpeg(_sf_lookup1(_sf_dye_table(st.film_profile, "film", c), cmy[..., c]))) for c in order]
-        stufe("entwicklung", "Entwicklung",
-              "Umkehrentwicklung: Wo viel Licht war, bleibt wenig Farbstoff." if slide else
-              "Der Farbentwickler bildet Gelb, Purpur und Blaugrün. spektrafilm rechnet dabei die DIR-Kuppler "
-              "(Hemmung zwischen den Schichten). Das Korn kommt, wie im Labor, erst im Scan dazu (Station 7).",
-              [f"Entwicklung: {r['entwicklung']:.2f} × Gradation".replace(".", ","),
-               f"Farbtrennung (DIR): {r['farbtrennung']:.1f} ×".replace(".", ","),
-               "Korn: aus" if r["korn"] == 0 else f"Korn: {r['korn']:.1f} ×".replace(".", ",")],
-              dyes)
-
-        film_table = _sf_full_table(st.film_profile)
-        box = _sf_lookup3(film_table, cmy)
-        base = float(_sf_lookup3(film_table, np.zeros((1, 3)))[0].mean())
         if slide:
-            stufe("negativ", "Dia", "Das fertige Dia auf dem Leuchttisch.", [],
-                  [("Dia auf dem Leuchttisch", _jpeg(np.clip(box / max(base, 1e-6), 0, 1)))])
-            out = finish_scan(pipe.process(cmy, inject="cmy_film", collect="rgb_out"))
-            stufe("scan", "Scan", "Das Dia, gescannt mit spektrafilm.", [],
-                  [("Scan", develop.jpeg_bytes(np.clip(out, 0, 1).astype(np.float32), quality=90))])
+            _stufe(stufen, "negativ", "Dia", "Das fertige Dia auf dem Leuchttisch.", [],
+                   [("Dia auf dem Leuchttisch", F["box"])])
+            rng = F["rng"]
+            _stufe(stufen, "scan", "Scan", "Das Dia, gescannt mit spektrafilm.", [],
+                   [("Scan", _Lazy(lambda: develop.jpeg_bytes(np.clip(finish_scan(
+                       _sf_map(pipe, cmy, rng, "rgb_out")), 0, 1).astype(np.float32), quality=90)))])
         else:
-            stufe("negativ", "Negativ", "Das fertige Negativ auf dem Leuchttisch, mit oranger Maske "
-                  "(Farbstoffe und Grundfärbung aus dem spektrafilm-Profil).", [],
-                  [("Negativ auf dem Leuchttisch", _jpeg(np.clip(box * (0.92 / base), 0, 1)))])
-            le = pipe.process(cmy, inject="cmy_film", collect="log_e_print")
+            _stufe(stufen, "negativ", "Negativ", "Das fertige Negativ auf dem Leuchttisch, mit oranger Maske "
+                   "(Farbstoffe und Grundfärbung aus dem spektrafilm-Profil).", [],
+                   [("Negativ auf dem Leuchttisch", F["box"])])
+            rng = F["rng"]
+            le = _Lazy(lambda: _sf_map(pipe, cmy, rng, "log_e_print"))
             cmy_g = pipe.process(pipe.process(gray, collect="log_e_film"), inject="log_e_film", collect="cmy_film")
             gp = pipe.process(cmy_g, inject="cmy_film", collect="log_e_print")[8, 8]
-            pe = [_gray(0.5 + (le[..., c] - gp[c]) / 2.4) for c in order]
+            pe = [_Lazy(lambda c=c: _gray(0.5 + (le()[..., c] - gp[c]) / 2.4)) for c in order]
             en = pipe.enlarger
-            stufe("vergroesserer", "Vergrößerer", "Die Lampe leuchtet durch Filterkopf und Negativ auf das Fotopapier. "
-                  "Gezeigt ist, wie viel Licht jede Schicht des Papiers bekommt (hell = viel Licht = später dunkel). "
-                  "Mehr Gelbfilter = Abzug weniger gelb, mehr Purpurfilter = weniger purpur.",
-                  [f"Filterkopf: Gelb {en.y_filter_neutral + en.y_filter_shift:.0f} · Purpur {en.m_filter_neutral + en.m_filter_shift:.0f} · Blaugrün {en.c_filter_neutral:.0f} (CC)",
-                   f"davon Ihre Korrektur: Gelb {r['filter_y']:+.0f} · Purpur {r['filter_m']:+.0f} · Blaugrün {r['filter_c']:+.0f}",
-                   f"Belichtungszeit: {2.0 ** -r['abzug_ev']:.2f} × der Normzeit".replace(".", ",")],
-                  [("Blauempfindliche Papierschicht", pe[0]), ("Grünempfindliche Papierschicht", pe[1]),
-                   ("Rotempfindliche Papierschicht", pe[2])])
-            cmy_p = pipe.process(le, inject="log_e_print", collect="cmy_print")
-            print_view = _sf_lookup3(_sf_full_table(paper), cmy_p)
-            stufe("abzug", "Abzug", "Das Fotopapier bildet aus dem Negativ wieder Gelb, Purpur und Blaugrün: ein "
-                  "Positiv. Hier unter Normlicht, bezogen auf ein perfekt weißes Blatt.",
-                  [f"Papier: {PAPER_NAMES.get(r['papier'], paper)}"],
-                  [("Abzug unter Normlicht", _jpeg(print_view))])
-            out = finish_scan(pipe.process(cmy_p, inject="cmy_print", collect="rgb_out"))
-            stufe("scan", "Scan", "Der Abzug, gescannt mit spektrafilm. Das ist das fertige Bild.", [],
-                  [("Scan", develop.jpeg_bytes(np.clip(out, 0, 1).astype(np.float32), quality=90))])
+            _stufe(stufen, "vergroesserer", "Vergrößerer", "Die Lampe leuchtet durch Filterkopf und Negativ auf das Fotopapier. "
+                   "Gezeigt ist, wie viel Licht jede Schicht des Papiers bekommt (hell = viel Licht = später dunkel). "
+                   "Mehr Gelbfilter = Abzug weniger gelb, mehr Purpurfilter = weniger purpur.",
+                   [f"Filterkopf: Gelb {en.y_filter_neutral + en.y_filter_shift:.0f} · Purpur {en.m_filter_neutral + en.m_filter_shift:.0f} · Blaugrün {en.c_filter_neutral:.0f} (CC)",
+                    f"davon Ihre Korrektur: Gelb {r['filter_y']:+.0f} · Purpur {r['filter_m']:+.0f} · Blaugrün {r['filter_c']:+.0f}",
+                    f"Belichtungszeit: {2.0 ** -r['abzug_ev']:.2f} × der Normzeit".replace(".", ",")],
+                   [("Blauempfindliche Papierschicht", pe[0]), ("Grünempfindliche Papierschicht", pe[1]),
+                    ("Rotempfindliche Papierschicht", pe[2])])
+            _stufe(stufen, "abzug", "Abzug", "Das Fotopapier bildet aus dem Negativ wieder Gelb, Purpur und Blaugrün: ein "
+                   "Positiv. Hier unter Normlicht, bezogen auf ein perfekt weißes Blatt.",
+                   [f"Papier: {PAPER_NAMES.get(r['papier'], paper)}"],
+                   [("Abzug unter Normlicht", _Lazy(lambda: _jpeg(_sf_lookup3(_sf_full_table(paper),
+                                                                              _sf_map(pipe, cmy, rng, "cmy_print")))))])
+            _stufe(stufen, "scan", "Scan", "Der Abzug, gescannt mit spektrafilm. Das ist das fertige Bild.", [],
+                   [("Scan", _Lazy(lambda: develop.jpeg_bytes(np.clip(finish_scan(
+                       _sf_map(pipe, cmy, rng, "rgb_out")), 0, 1).astype(np.float32), quality=90)))])
 
         kurven = _kurven_sf(st, paper, pipe, ref_pipe, _ramp(a - comp, dev), _ramp(0.0, dev), slide)
-        run_id = uuid.uuid4().hex[:12]
-        _runs[run_id] = bilder
-        while len(_runs) > 6:
-            _runs.popitem(last=False)
-    for s_ in stufen:
-        for b in s_["bilder"]:
-            b["url"] = f"/werkbank/bild?id={run_id}&k={b['k']}"
+        run_id = _store("spektrafilm", stufen)
     return {"ok": True, "id": run_id, "stufen": stufen, "regler": r, "dia": slide, "engine": "spektrafilm",
             "sekunden": round(time.time() - t0, 1), "size": [w, h], "kurven": kurven}
 
 
+SF_LUT_N = 49           # Gitterpunkte je Achse der Farbtabelle (wie fast.LUT_SIZE)
+
+
+def _sf_map(pipe, cmy: np.ndarray, rng: tuple, collect: str) -> np.ndarray:
+    """spektrafilm ab den Farbstoffdichten des Negativs bis `collect`, als Farbtabelle: Ohne räumliche
+    Effekte ist jeder Schritt eine feste Funktion je Bildpunkt (wie in fast.py). Ein Gitter von 49³
+    Dichten geht durch spektrafilm, das Bild wird darin nachgeschlagen (paralleler Kern eg.apply).
+    Bei 3000 px etwa zehnmal schneller als jeden Bildpunkt durch spektrafilm zu schicken."""
+    lo, hi = rng
+    n = SF_LUT_N
+    g = np.linspace(lo, hi, n, dtype=np.float32)
+    grid = np.stack(np.meshgrid(g, g, g, indexing="ij"), axis=-1).reshape(n * n, n, 3)
+    with _lock:                                   # spektrafilm-Objekte nicht gleichzeitig benutzen
+        lut = np.asarray(pipe.process(grid, inject="cmy_film", collect=collect), np.float32).reshape(n, n, n, 3)
+    return eg.apply(cmy, np.nan_to_num(lut), lo, hi, False)
+
+
+def _sf_print_key(r: dict) -> tuple:
+    return (r["filter_y"], r["filter_m"], r["filter_c"], r["abzug_ev"])
+
+
+def _sf_film(st, img: np.ndarray, meta: dict, adjust: float, r: dict, paper: str, cal: float, comp: float, slide: bool) -> dict:
+    """Film-Teil mit spektrafilm: Belichtung des Films und Farbstoffdichten des Negativs."""
+    from .fast import add_halation
+
+    img = develop.lab_color_balance(img.copy())
+    deviation = float(meta["bias_ev"]) if meta.get("program") != 1 and meta.get("bias_ev") is not None \
+        else develop.measure_deviation(img)
+    if not slide:
+        deviation -= develop.night_lift_ev(meta) + adjust
+    dev = 0.0 if slide else deviation
+    a = r["aufnahme_ev"]
+    pipe = _sf_pipeline(st, r, paper, cal, dev, slide)
+    x = (img * np.float32(2.0 ** (a - comp - dev))).astype(np.float32)
+    del img
+    gray = np.full((16, 16, 3), 0.184 * 2.0 ** (-comp - dev), np.float32)   # Mittelgrau, normal belichtet
+    # Lichthof wie im Labor (fast.develop_fast), im Licht auf dem Film
+    strength = st.tweaks.get("film_render.halation.halation_strength", (0.05, 0.015, 0.0))
+    sigma = st.tweaks.get("film_render.halation.halation_first_sigma_um", (65.0,))[0]
+    fe = cal + dev + comp
+    x = add_halation(x * np.float32(2.0 ** fe), tuple(float(v) * r["lichthof"] for v in strength), sigma) \
+        * np.float32(2.0 ** -fe)
+    scene = np.asarray(x * np.float32(2.0 ** (cal + dev + comp)), np.float32) @ sp.prophoto_to_srgb().T.astype(np.float32)
+    log_e = pipe.process(x, collect="log_e_film")
+    del x
+    g = pipe.process(gray, collect="log_e_film")[8, 8]
+    order = (2, 1, 0)                                            # spektrafilm: R, G, B → hier B, G, R
+    layers = [np.asarray(log_e[..., c], np.float32) for c in order]
+    cmy = pipe.process(log_e, inject="log_e_film", collect="cmy_film")
+    del log_e
+    cmy = np.nan_to_num(np.asarray(cmy, np.float32))
+    rng = (float(cmy.min()), max(float(cmy.max()), float(cmy.min()) + 1e-3))
+    prof = st.film_profile
+    film_table = _sf_full_table(prof)
+    base = float(_sf_lookup3(film_table, np.zeros((1, 3)))[0].mean())
+    return {
+        "dev": dev, "deviation": deviation, "cmy": cmy, "rng": rng, "pipe": pipe, "paper": paper, "print": _sf_print_key(r),
+        "szene": _Lazy(lambda: _jpeg(scene)),
+        "lat": [_Lazy(lambda v=layers[i], c=order[i]: _gray((v - g[c] + 2.4) / 3.6)) for i in range(3)],
+        "dyes": [_Lazy(lambda c=c: _jpeg(_sf_lookup1(_sf_dye_table(prof, "film", c), cmy[..., c]))) for c in order],
+        "box": _Lazy(lambda: _jpeg(np.clip(_sf_lookup3(film_table, cmy) / max(base, 1e-6), 0, 1))) if slide else
+               _Lazy(lambda: _jpeg(np.clip(_sf_lookup3(film_table, cmy) * (0.92 / base), 0, 1))),
+    }
+
+
 def image(run_id: str, key: str) -> bytes:
-    data = _runs.get(run_id, {}).get(key)
+    data = _runs.get(run_id, {}).get("bilder", {}).get(key)
     if data is None:
         raise FileNotFoundError("Bild nicht mehr vorhanden, bitte neu rechnen.")
-    return data
+    return data() if isinstance(data, _Lazy) else data

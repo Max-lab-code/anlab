@@ -348,8 +348,9 @@ def develop_layers(log_h: np.ndarray, cfg: dict, sigma_px: float | None = None) 
     if sigma_px and log_h.ndim == 3:
         from scipy.ndimage import gaussian_filter
         field = inhib.reshape(shape)
-        for i in range(3):
-            gaussian_filter(field[..., i], sigma_px, output=field[..., i])
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(3) as ex:        # Schichten parallel (scipy gibt die Python-Sperre frei)
+            list(ex.map(lambda i: gaussian_filter(field[..., i], sigma_px, output=field[..., i]), range(3)))
         inhib = field.reshape(-1, 3)
     # 2. Durchgang: Kennlinie vor der Hemmung bei der gehemmten Belichtung
     return layers_k(flat - inhib, flat, x0, dx, pre, extra, ainv).reshape(shape)

@@ -34,7 +34,7 @@ const WB_TIP = {
   ui: {
     engine: "Welche Simulation rechnet. Eigene: nach den Datenblättern der Hersteller, alles nachvollziehbar. spektrafilm: das Modell, mit dem das Labor sonst entwickelt (Farben von spektrafilm, Korn und Schärfe vom Labor). Vergleich: beide nebeneinander mit denselben Reglern.",
     film: "Der Film, mit dem das Bild aufgenommen „wird“. Jeder Film hat eigene Kennlinien, Empfindlichkeiten und Farbstoffe aus seinem Datenblatt. Das RAW bleibt dasselbe.",
-    size: "Rechengröße (lange Bildseite). 1000 px ist schnell; 2000 oder 3000 px zeigen beim Zoomen mehr Details wie Korn, dauern aber länger.",
+    size: "Rechengröße (lange Bildseite). 1000 px ist am schnellsten; größere Stufen bis zur vollen Auflösung zeigen beim Zoomen mehr Details wie Korn, dauern aber länger. Regler des Vergrößerers und des Papiers sind auch groß schnell.",
     reset: "Alle Regler zurück auf die Werte des Films.",
     labor: "Rechte Spalte mit Station, Kurven und Reglern ein- oder ausblenden (Taste R).",
     pick: "Ein anderes Bild aus dem Filmarchiv in die Werkbank legen.",
@@ -92,7 +92,7 @@ async function openWerkbank(f) {
   }
   if (!W.film || !films.includes(W.film)) W.film = films.includes("portra400") ? "portra400" : films[0];
   W.engine = W.engine || "eigen";
-  W.size = W.size || 1000;
+  if (!W.size) { let v = 0; try { v = +localStorage.getItem("wbSize"); } catch (e) { v = 0; } W.size = v || 2000; }
   W.z = W.z || {s: 1, fx: 0, fy: 0};
   if (W.hideSide === undefined) { try { W.hideSide = localStorage.getItem("wbHideSide") === "1"; } catch (e) { W.hideSide = false; } }
   W.regler = W.regler || {...W.info.regler};
@@ -127,7 +127,7 @@ function wbRender() {
       <select data-wfilm ${tipAttr("Film", WB_TIP.ui.film)}>${Object.entries(groups).map(([g, xs]) => `<optgroup label="${esc(g)}">${xs.map(x =>
         `<option value="${esc(x.id)}" ${x.id === W.film ? "selected" : ""} ${W.engine !== "eigen" && !x.sf ? "disabled" : ""}>${esc(x.name)}${W.engine !== "eigen" && !x.sf ? " (nur Eigene)" : ""}</option>`).join("")}</optgroup>`).join("")}</select>
       <select data-wsize class="narrow" ${tipAttr("Rechengröße", WB_TIP.ui.size)}>
-        ${[[1000, "1000 px"], [2000, "2000 px"], [3000, "3000 px"]].map(([v, t]) =>
+        ${[[1000, "1000 px"], [2000, "2000 px"], [3000, "3000 px"], [4000, "4000 px"], [6000, "Voll"]].map(([v, t]) =>
           `<option value="${v}" ${W.size === v ? "selected" : ""}>${t}</option>`).join("")}</select>
       <button class="btn ghost icon" data-wreset ${tipAttr("", WB_TIP.ui.reset)}>${ic("redo")}</button>
       <button class="btn ${W.hideSide ? "" : "on"}" data-wside ${tipAttr("", WB_TIP.ui.labor)}>${ic("slider")}Labor</button>
@@ -137,7 +137,7 @@ function wbRender() {
   el.classList.toggle("noside", !!W.hideSide);
   $("[data-wclose]", el).onclick = closeWerkbank;
   $("[data-wside]", el).onclick = wbToggleSide;
-  $("[data-wsize]", el).onchange = (e) => { W.size = +e.target.value; wbRun(); };
+  $("[data-wsize]", el).onchange = (e) => { W.size = +e.target.value; try { localStorage.setItem("wbSize", W.size); } catch (err) { /* ohne Speicher */ } wbRun(); };
   $("[data-wpick]", el).onclick = () => { W.pick = !W.pick || !W.roll; wbRender(); };
   $("[data-wfilm]", el).onchange = (e) => { W.film = e.target.value; W.regler.papier = null; wbRender(); wbRun(); };
   $$("[data-weng]", el).forEach(b => b.onclick = () => {
@@ -435,6 +435,8 @@ async function wbRun() {
     results.push(r);
     if (r.ok === false) break;
   }
+  // Bilder der gezeigten Station erst laden, dann tauschen: Der Server rechnet sie erst beim Abruf.
+  if (!results.some(x => x && x.ok === false)) await wbPreload(results);
   clearInterval(wbRun.timer);
   W.busy = false; W.job = null;
   const bad = results.find(x => x && x.ok === false);
@@ -445,6 +447,11 @@ async function wbRun() {
   if (W.pending) { W.pending = false; wbRun(); }
   if (!$("#werkbank .wmain .wstations") && W.res) wbRender(); else wbRefresh();
   const pap = $("#werkbank [data-wpapier]"); if (pap && W.res) pap.value = W.res.regler.papier;
+}
+function wbPreload(results) {
+  const urls = results.flatMap(res => { const st = res.stufen.find(s => s.key === W.stufe) || res.stufen[res.stufen.length - 1];
+    return st.bilder.map(b => b.url); });
+  return Promise.all(urls.map(u => new Promise(ok => { const im = new Image(); im.onload = im.onerror = ok; im.src = u; })));
 }
 function wbBusyUpdate() {
   const status = $("#werkbank .wstatus"), prog = $("#werkbank .wprog");
