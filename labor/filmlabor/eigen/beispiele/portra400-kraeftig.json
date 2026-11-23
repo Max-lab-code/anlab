@@ -1,0 +1,13 @@
+{
+  "id": "portra400-kraeftig",
+  "name": "Portra 400 kräftig",
+  "kurzname": "Portra kräftig",
+  "basis": "portra400",
+  "beschreibung": "Portra 400 mit etwas mehr Kontrast und Farbe, auf Endura Premier abgezogen.",
+  "tipp": "Wie Portra 400 belichten; für Sonne und Reise.",
+  "film": {
+    "kontrast": 1.12,
+    "saettigung": 1.3,
+    "papier": "endura"
+  }
+}

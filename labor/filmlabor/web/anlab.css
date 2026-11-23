@@ -1,0 +1,43 @@
+/* Anlab – Aussehen der öffentlichen Version (nach app.css und ansichten.css geladen).
+   Dunkles Nachtblau statt Schwarz, Akzent Cognac. Entscheidung des Besitzers, 22.11.2026. */
+
+:root {
+  --bg: #0d1117;
+  --surface: #131a22;
+  --surface-2: #1a222c;
+  --surface-3: #222b36;
+  --hover: rgba(160, 190, 220, .06);
+  --active: rgba(160, 190, 220, .09);
+  --border: rgba(160, 190, 220, .09);
+  --border-strong: rgba(160, 190, 220, .15);
+  --text: #e4eaf1;
+  --text-2: #93a1b0;
+  --text-3: #5f6d7c;
+  --accent: #b9733f;
+  --accent-hover: #c9844f;
+  --accent-ink: #1c0f05;
+  --accent-soft: rgba(185, 115, 63, .16);
+}
+
+::-webkit-scrollbar-thumb { background: #27313d; border-color: var(--bg); }
+
+/* Seitenleiste: Logo statt Symbol + Schriftzug */
+.brand { padding: 22px 20px 18px; color: var(--accent); }
+.brand .logo { height: 30px; width: auto; display: block; }
+nav button.on { background: var(--accent-soft); }
+
+.credit { line-height: 1.55; }
+.credit a { color: var(--text-2); text-decoration: none; }
+.credit a:hover { color: var(--accent); }
+
+/* Stellen, die in app.css feste Farben haben */
+.stars svg.off, .rate svg { fill: #2a3440; }
+.film.sel { border-color: rgba(185, 115, 63, .6); }
+.fcard.in { border-color: rgba(185, 115, 63, .5); }
+.fcard .can { background: radial-gradient(120% 100% at 50% 0%, #1f2934 0%, #131a22 70%); }
+.cimg.loading .cload { background: linear-gradient(100deg, #111820 30%, #19222c 50%, #111820 70%) 0 0 / 300% 100%; }
+.topbar { background: rgba(13, 17, 23, .86); }
+.actionbar { background: rgba(19, 26, 34, .94); }
+.zoomhud { background: rgba(13, 17, 23, .8); }
+#loupe .navbtn { background: rgba(19, 26, 34, .75); }
+#toast { background: #1f2833; }

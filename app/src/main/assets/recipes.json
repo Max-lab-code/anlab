@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "recipes": [
+    {
+      "id": "portra400",
+      "name": "Kodak Portra 400",
+      "shortName": "Portra 400",
+      "manufacturer": "Kodak",
+      "iso": 400,
+      "exposures": 36,
+      "accentColor": "#E8A33D",
+      "description": "Weiche Pastelltöne, warme Hauttöne, viel Spielraum in den Schatten.",
+      "rationale": "Creative Style 'Porträt' ist für natürliche Hauttöne abgestimmt. Kontrast und Sättigung -1 geben den typisch sanften, pastelligen Portra-Look, Schärfe -1 die weichere Zeichnung von Film. WB 'Bewölkt' wärmt leicht an wie Portra. +0.7 EV: Portra wird gern überbelichtet, das hebt die Schatten und macht die Farben luftiger.",
+      "camera": {
+        "creativeStyle": "portrait",
+        "contrast": -1,
+        "saturation": -1,
+        "sharpness": -1,
+        "whiteBalance": "cloudy-daylight",
+        "exposureCompensation": 0.7
+      }
+    },
+    {
+      "id": "ektar100",
+      "name": "Kodak Ektar 100",
+      "shortName": "Ektar 100",
+      "manufacturer": "Kodak",
+      "iso": 100,
+      "exposures": 36,
+      "accentColor": "#D64532",
+      "description": "Feinstes Korn, kräftige, satte Farben, knackiger Kontrast.",
+      "rationale": "Ektar ist der gesättigtste Kodak-Negativfilm: 'Lebhaft' mit Sättigung +2 und Kontrast +1. Schärfe +1 für das extrem feine Korn. Fester Tageslicht-WB, weil Film auf Tageslicht abgestimmt ist (Kunstlicht wird also warm - wie echt). Keine Belichtungskorrektur, Ektar verträgt Überbelichtung schlechter als Portra.",
+      "camera": {
+        "creativeStyle": "vivid",
+        "contrast": 1,
+        "saturation": 2,
+        "sharpness": 1,
+        "whiteBalance": "daylight",
+        "exposureCompensation": 0.0
+      }
+    },
+    {
+      "id": "gold200",
+      "name": "Kodak Gold 200",
+      "shortName": "Gold 200",
+      "manufacturer": "Kodak",
+      "iso": 200,
+      "exposures": 36,
+      "accentColor": "#F4C21C",
+      "description": "Goldene, warme Urlaubsfarben mit nostalgischem Gelbstich.",
+      "rationale": "Gold lebt von seinem warmen, gelblich-goldenen Ton. 'Standard' als neutrale Basis, Sättigung +1 für die kräftigen Gelb- und Rottöne. Farbtemperatur fest auf 6300 K: Die Kamera 'denkt', das Licht sei bläulicher, und färbt das Bild dadurch wärmer. +0.3 EV für die helle, sonnige Anmutung.",
+      "camera": {
+        "creativeStyle": "standard",
+        "contrast": 0,
+        "saturation": 1,
+        "sharpness": 0,
+        "whiteBalance": "color-temp",
+        "colorTemperature": 6300,
+        "exposureCompensation": 0.3
+      }
+    },
+    {
+      "id": "superia400",
+      "name": "Fujicolor Superia X-TRA 400",
+      "shortName": "Superia 400",
+      "manufacturer": "Fujifilm",
+      "iso": 400,
+      "exposures": 36,
+      "accentColor": "#2E9E5B",
+      "description": "Kühlere Fuji-Farben mit betonten Grün- und Blautönen.",
+      "rationale": "Superia ist für seine satten Grüns und kühleren Blautöne bekannt. 'Landschaft' betont genau diese Farben. Kontrast und Sättigung +1 für den typischen Consumer-Film-Punch. Tageslicht-WB fest wie beim Film. +0.3 EV, weil Negativfilm leicht überbelichtet am besten aussieht.",
+      "camera": {
+        "creativeStyle": "landscape",
+        "contrast": 1,
+        "saturation": 1,
+        "sharpness": 0,
+        "whiteBalance": "daylight",
+        "exposureCompensation": 0.3
+      }
+    },
+    {
+      "id": "hp5plus400",
+      "name": "Ilford HP5 Plus 400",
+      "shortName": "HP5 Plus",
+      "manufacturer": "Ilford",
+      "iso": 400,
+      "exposures": 36,
+      "accentColor": "#E6E6E6",
+      "description": "Klassischer Schwarzweißfilm: mittlerer Kontrast, sichtbares Korn, viel Zeichnung.",
+      "rationale": "'Schwarzweiß' als Grundlage. HP5 ist weicher als z. B. Tri-X, deshalb Kontrast 0 statt erhöht. Schärfe +1 imitiert die körnige, griffige Struktur. Sättigung hat bei Schwarzweiß keine Wirkung und bleibt 0. Weißabgleich fest auf Tageslicht, damit die Graustufenumsetzung bei jedem Bild gleich ist.",
+      "camera": {
+        "creativeStyle": "mono",
+        "contrast": 0,
+        "saturation": 0,
+        "sharpness": 1,
+        "whiteBalance": "daylight",
+        "exposureCompensation": 0.0
+      }
+    },
+    {
+      "id": "cinestill800t",
+      "name": "CineStill 800T",
+      "shortName": "CineStill 800T",
+      "manufacturer": "CineStill",
+      "iso": 800,
+      "exposures": 36,
+      "accentColor": "#C8102E",
+      "description": "Kunstlichtfilm für die Nacht: neutrales Lampenlicht, kühle Blau-/Türkistöne bei Tageslicht.",
+      "rationale": "800T ist auf Kunstlicht (3200 K) abgestimmt. Farbtemperatur fest auf 3200 K: Glühlampen und Straßenlaternen werden neutral, Tageslicht und Schatten kippen ins typische Blau-Türkis. Kontrast -1 und Schärfe -1 für den weichen Kinofilm-Look, Sättigung +1 für leuchtende Neonfarben. +0.3 EV, weil Nachtszenen sonst zu dunkel geraten. Den roten Halo-Effekt (Halation) kann die Kamera nicht nachbilden.",
+      "camera": {
+        "creativeStyle": "standard",
+        "contrast": -1,
+        "saturation": 1,
+        "sharpness": -1,
+        "whiteBalance": "color-temp",
+        "colorTemperature": 3200,
+        "exposureCompensation": 0.3
+      }
+    },
+    {
+      "id": "testfilm3",
+      "name": "Testfilm (3 Bilder)",
+      "shortName": "Testfilm",
+      "manufacturer": "Test",
+      "iso": 100,
+      "exposures": 3,
+      "accentColor": "#5B8DEF",
+      "description": "Kurzer Film zum Ausprobieren: nach 3 Bildern ist er voll.",
+      "rationale": "Neutrale Einstellungen (Standard, automatischer Weißabgleich). Nur 3 Bilder, damit sich Sperre und Zurückspulen schnell testen lassen.",
+      "camera": {
+        "creativeStyle": "standard",
+        "contrast": 0,
+        "saturation": 0,
+        "sharpness": 0,
+        "whiteBalance": "auto",
+        "exposureCompensation": 0.0
+      }
+    }
+  ]
+}

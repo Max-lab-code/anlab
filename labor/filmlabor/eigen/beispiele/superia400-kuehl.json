@@ -1,0 +1,17 @@
+{
+  "id": "superia400-kuehl",
+  "name": "Superia 400 kühle Schatten",
+  "kurzname": "Superia kühl",
+  "basis": "superia400",
+  "beschreibung": "Superia 400 mit blaugrünen Schatten wie bei spektrafilm: Rotschicht steiler, Blauschicht etwas flacher als im Fuji-Datenblatt.",
+  "film": {
+    "kontrast_schichten": [
+      0.92,
+      1.0,
+      1.25
+    ]
+  },
+  "kamera": {
+    "contrast": 1
+  }
+}
