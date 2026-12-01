@@ -500,6 +500,9 @@ I18N.add({
   "Wirf die Karte aus und steck sie in die Kamera. Sie übernimmt die Tasche beim nächsten Öffnen der Filmauswahl.":
     "Eject the card and put it in the camera. It picks up the bag the next time you open the film selection.",
   "Karte auswerfen": "Eject card",
+  "Karte wird ausgeworfen …": "Ejecting card …",
+  "Wird ausgeworfen …": "Ejecting …",
+  "Das Labor antwortet nicht.": "The lab isn't responding.",
   "Auswerfen": "Eject",
   "Filmtasche ist auf der Karte.": "The film bag is on the card.",
   "Karte ausgeworfen. Du kannst sie jetzt herausnehmen.": "Card ejected. You can remove it now.",

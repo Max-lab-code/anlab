@@ -95,11 +95,12 @@ async function api(path, body) {
 // ---------- Meldung, Dialog, Menü ----------
 function toast(msg, opts = {}) {
   const t = $("#toast");
-  t.className = opts.err ? "err" : "";
-  t.innerHTML = `<span>${esc(msg)}</span>${opts.action ? `<button class="btn">${esc(opts.action)}</button>` : ""}`;
+  t.className = opts.err ? "err" : opts.busy ? "busy" : "";
+  t.innerHTML = `${opts.busy ? `<span class="spin"></span>` : ""}<span>${esc(msg)}</span>${opts.action ? `<button class="btn">${esc(opts.action)}</button>` : ""}`;
   if (opts.action) $("button", t).onclick = () => { t.hidden = true; opts.onAction(); };
   t.hidden = false;
-  clearTimeout(toast.h); toast.h = setTimeout(() => t.hidden = true, opts.err ? 8000 : opts.action ? 9000 : 3500);
+  // busy: bleibt stehen, bis die nächste Meldung kommt (höchstens eine Minute)
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.hidden = true, opts.busy ? 60000 : opts.err ? 8000 : opts.action ? 9000 : 3500);
 }
 function confirmDialog({title, body, ok, cancel = "Abbrechen"}) {
   return new Promise(res => {
@@ -557,8 +558,22 @@ function cardHtml() {
   </div>`;
 }
 
+// Auswerfen dauert ein paar Sekunden (macOS schreibt erst alles zu Ende). Deshalb sofort Rückmeldung:
+// Meldung mit Drehkreis, alle Auswerfen-Knöpfe gesperrt und mit „Wird ausgeworfen …“.
 async function ejectCard(path) {
-  const r = await api("/api/eject", {card: path});
+  if (ejectCard.laeuft) return;
+  ejectCard.laeuft = true;
+  toast("Karte wird ausgeworfen …", {busy: true});
+  const knoepfe = $$("[data-eject], [data-ejectcard], [data-ejectsrc]").map(b => {
+    const vorher = b.innerHTML;
+    b.disabled = true; b.classList.add("ejecting");
+    b.innerHTML = `<span class="spin"></span>${b.classList.contains("srceject") || b.classList.contains("linkbtn") ? "" : "Wird ausgeworfen …"}`;
+    return [b, vorher];
+  });
+  let r;
+  try { r = await api("/api/eject", {card: path}); } catch (e) { r = {ok: false, message: "Das Labor antwortet nicht."}; }
+  ejectCard.laeuft = false;
+  if (!r.ok) knoepfe.forEach(([b, vorher]) => { b.disabled = false; b.classList.remove("ejecting"); b.innerHTML = vorher; });
   toast(r.ok ? "Karte ausgeworfen. Du kannst sie jetzt herausnehmen." : "Auswerfen ging nicht: " + r.message, {err: !r.ok});
   if (r.ok) { bagSaved = false; if (imp.path && imp.path.startsWith(path.replace(/\/DCIM$/, "") + "/")) { imp.path = null; imp.scan = null; imp.sel.clear(); } }
   if (view === "import") loadSources();

@@ -453,3 +453,9 @@ dl.props dd { margin: 0; overflow-wrap: anywhere; }
 .trashroll { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 8px 10px; border-radius: 9px; background: var(--surface-2); }
 .trashroll > div { display: flex; flex-direction: column; min-width: 0; }
 .trashroll b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Auswerfen: sofortige Rückmeldung mit Drehkreis */
+.spin { display: inline-block; width: 13px; height: 13px; flex: none; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .25); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+#toast.busy .spin { width: 15px; height: 15px; margin-right: -4px; }
+.ejecting { cursor: progress !important; opacity: .85; }
+.btn.ejecting .spin { margin-right: 2px; }
