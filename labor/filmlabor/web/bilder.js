@@ -115,15 +115,46 @@ async function deleteFrames(list) {
     await reloadR(); lastSig = ""; refresh();
   }});
 }
+// Ganze Filme löschen: der Filmordner wandert in den Papierkorb des Labors (30 Tage wiederherstellbar)
+async function deleteRolls(ids) {
+  const rolls = ids.map(id => S.rolls.find(r => r.id === id)).filter(Boolean);
+  if (!rolls.length) return;
+  const n = rolls.reduce((a, r) => a + r.frames, 0);
+  const ok = await confirmDialog({
+    title: rolls.length === 1 ? `Film „${rolls[0].title}“ löschen?` : `${rolls.length} Filme löschen?`,
+    body: `<p>${plural(n, "Abzug", "Abzüge")} mit Negativen (RAW), Sternen und Umschlag kommen in den <b>Papierkorb des Labors</b>. Dort bleiben sie 30 Tage und lassen sich bis dahin wiederherstellen.</p>
+      <p class="note">Die Speicherkarte und deine Originaldateien bleiben unverändert. Du kannst den Film also jederzeit neu entwickeln.</p>`,
+    ok: "Film löschen"});
+  if (!ok) return;
+  const r = await api("/api/rolls/delete", {ids: rolls.map(x => x.id)});
+  if (r.ok === false) return toast(r.error, {err: true});
+  if (view === "roll" && R && ids.includes(R.id)) go("library");
+  lastSig = ""; refresh();
+  toast(rolls.length === 1 ? `„${rolls[0].title}“ ist im Papierkorb.` : `${plural(r.count, "Film ist", "Filme sind")} im Papierkorb.`, {action: "Rückgängig", onAction: async () => {
+    const u = await api("/api/restore", {token: r.token});
+    toast(u.ok ? (rolls.length === 1 ? `„${rolls[0].title}“ ist wieder da.` : `${plural(r.count, "Film ist", "Filme sind")} wieder da.`) : u.error, {err: !u.ok});
+    lastSig = ""; refresh();
+  }});
+}
 function trashDialog() {
-  const t = S.trash || {frames: 0, mb: 0};
+  const t = S.trash || {frames: 0, mb: 0, rolls: []};
+  const rolls = t.rolls || [];
   const m = $("#modal");
   m.innerHTML = `<div class="box"><h2>Papierkorb des Labors</h2>
-    <p>${plural(t.frames, "gelöschtes Bild", "gelöschte Bilder")} (${t.mb} MB), mit Abzug und Negativ. Gelöschte Bilder bleiben 30 Tage hier, danach räumt das Labor sie beim Start weg.</p>
-    <p class="note">Wiederherstellen geht direkt nach dem Löschen über „Rückgängig“.</p>
-    <div class="actions"><button class="btn" data-no>Schließen</button><button class="btn danger" data-yes ${t.frames ? "" : "disabled"}>Endgültig leeren</button></div></div>`;
+    <p>${plural(t.frames, "gelöschtes Bild", "gelöschte Bilder")} (${t.mb} MB), mit Abzug und Negativ. Gelöschtes bleibt 30 Tage hier, danach räumt das Labor es beim Start weg.</p>
+    ${rolls.length ? `<h3 class="mh3">Gelöschte Filme</h3><div class="trashrolls">${rolls.map(r => `<div class="trashroll"><div><b>${esc(r.title)}</b>
+      <span class="note">${plural(r.frames, "Bild", "Bilder")} · gelöscht ${fmtDate(r.at)}</span></div>
+      <button class="btn" data-trestore="${esc(r.token)}">${ic("redo")}Wiederherstellen</button></div>`).join("")}</div>` : ""}
+    <p class="note">Einzelne Bilder holst du direkt nach dem Löschen über „Rückgängig“ zurück.</p>
+    <div class="actions"><button class="btn" data-no>Schließen</button><button class="btn danger" data-yes ${t.frames || rolls.length ? "" : "disabled"}>Endgültig leeren</button></div></div>`;
   m.hidden = false;
   const close = () => { m.hidden = true; };
+  $$("[data-trestore]", m).forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const u = await api("/api/restore", {token: b.dataset.trestore});
+    toast(u.ok ? "Der Film ist wieder in der Bibliothek." : u.error, {err: !u.ok});
+    lastSig = ""; await refresh(); trashDialog();
+  });
   $("[data-no]", m).onclick = close;
   m.onclick = (e) => { if (e.target === m) close(); };
   $("[data-yes]", m).onclick = async () => {

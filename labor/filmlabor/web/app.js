@@ -229,7 +229,7 @@ function libraryHtml() {
   <div class="content">${!S.rolls.length ? welcomeHtml() :
     `<div class="rolls">${S.rolls.map(r => r.sealed ? sealedHtml(r) : `
       <div class="roll" data-roll="${esc(r.id)}">
-        <div class="cover" style="background-image:url('${esc(r.cover)}')"><div class="badges">
+        <div class="cover" style="background-image:url('${esc(r.cover)}')">${rollDelBtn(r)}<div class="badges">
           ${r.picked ? `<span class="badge" title="ausgewählt">${ic("flag")}${r.picked}</span>` : ""}${r.rated ? `<span class="badge" title="bewertet">${starBadge}${r.rated}</span>` : ""}</div></div>
         <div class="name">${esc(r.title)}</div>
         <div class="sub">${r.place ? `<span>${esc(r.place)}</span><span class="sep"></span>` : ""}<span>${fmtDate(r.first_time)}</span><span class="sep"></span><span>${plural(r.frames, "Bild", "Bilder")}</span>${r.camera ? `<span class="sep"></span><span>${esc(r.camera)}</span>` : ""}</div>
@@ -252,13 +252,14 @@ function welcomeHtml() {
     <p class="note wcam">${ic("camera")}<span>Du hast eine Sony RX100 III? Das Labor macht sie zur Filmkamera: Filmtasche, 36 Bilder, keine Vorschau. Unter „Kamera-App“.</span></p>
   </div>`;
 }
-const trashBtn = () => S.trash && S.trash.frames ? `<button class="btn ghost" data-trash title="Gelöschte Bilder (30 Tage aufbewahrt)">${ic("trash")}Papierkorb (${S.trash.frames})</button>` : "";
+const trashBtn = () => S.trash && (S.trash.frames || (S.trash.rolls || []).length) ? `<button class="btn ghost" data-trash title="Gelöschte Bilder und Filme (30 Tage aufbewahrt)">${ic("trash")}Papierkorb (${S.trash.frames})</button>` : "";
 // Neu aus dem Labor: noch verschlossener Fotoumschlag
+const rollDelBtn = (r) => `<button class="rolldel" data-rolldel="${esc(r.id)}" title="Film löschen (in den Papierkorb des Labors)">${ic("trash")}</button>`;
 function sealedHtml(r) {
   const f = filmById(r.film_id);
   const name = r.place || (r.roll_number != null ? `Film ${pad2(r.roll_number)}` : r.title);
   return `<div class="roll" data-roll="${esc(r.id)}">
-    <div class="cover sealed" style="--band:${esc(f.can?.[0] || "#c9a24a")}">
+    <div class="cover sealed" style="--band:${esc(f.can?.[0] || "#c9a24a")}">${rollDelBtn(r)}
       <div class="mflap"></div><span class="badge mnew">Neu aus dem Labor</span>
       <div class="mhead"><b>${esc((S.marke || "Filmlabor").toUpperCase())}</b><span>Fotoarbeiten</span></div><div class="mband"></div>
       <div class="mname hand">${esc(name)}</div>
@@ -551,7 +552,7 @@ function cardHtml() {
         <div><div class="name">${esc(r.film_name)}</div><div class="sub">${plural(r.frames, "Bild", "Bilder")} · ${fmtDate(r.first_time)} · ${r.raws === r.frames ? "RAW" : r.raws ? `${r.raws} von ${r.frames} als RAW` : "kein RAW"}</div></div>
         <div class="right">${r.queued ? `<span class="badge accent">Wird entwickelt</span>`
           : a && r.developed_frames < r.frames ? `<span class="badge accent">${r.frames - r.developed_frames} neue Bilder</span><button class="btn" data-roll="${esc(a.id)}">Ansehen</button><button class="btn primary" data-dev="${esc(r.key)}">Neue Bilder entwickeln</button>`
-          : a ? `<span class="badge ok">${ic("check")}Entwickelt</span><button class="btn" data-roll="${esc(a.id)}">Ansehen</button>`
+          : a ? `<span class="badge ok">${ic("check")}Entwickelt</span><button class="btn ghost" data-redev="${esc(r.key)}" title="Noch einmal von der Karte entwickeln, mit den Einstellungen oben">${ic("redo")}Neu entwickeln</button><button class="btn" data-roll="${esc(a.id)}">Ansehen</button>`
           : `<button class="btn primary" data-dev="${esc(r.key)}">Entwickeln</button>`}</div></div>`; }).join("")}</div>`}`}
   </div>`;
 }
@@ -978,6 +979,7 @@ function keepScroll(fn) { const y = $("#main").scrollTop; fn(); $("#main").scrol
 function bind() {
   const m = $("#main");
   $$("[data-roll]", m).forEach(el => el.onclick = () => showRoll(el.dataset.roll));
+  $$("[data-rolldel]", m).forEach(b => b.onclick = (e) => { e.stopPropagation(); deleteRolls([b.dataset.rolldel]); });
   const env = $("[data-envelope]", m); if (env) env.onclick = () => openEnvelope(R.id);
   const cmp = $("[data-compare]", m); if (cmp) cmp.onclick = () => { const f = frames()[cur]; if (f) inOwnRoll(f, openCompare); };
   $$("[data-libmode]", m).forEach(el => el.onclick = () => setLibMode(el.dataset.libmode));
@@ -1001,6 +1003,8 @@ function bind() {
     {icon: "envelope", label: "Fotoumschlag ansehen", sub: "Umschlag, Abzüge, Negative und Notizen", run: () => openEnvelope(R.id)},
     "-",
     {icon: "redo", label: "Neu entwickeln …", sub: "Mit dem aktuellen Labor-Stand, ersetzt die Abzüge", run: redevelop},
+    "-",
+    {icon: "trash", label: "Film löschen …", sub: "In den Papierkorb des Labors, 30 Tage wiederherstellbar", run: () => deleteRolls([R.id])},
   ]); };
   const sh = $("[data-share]", m); if (sh) sh.onclick = (e) => { e.stopPropagation(); const n = frames().length; openMenu(sh, [
     {icon: "photos", label: `In die Fotos-App (${n})`, sub: R.all ? "Ein Album je Film, 5 Sterne = Favorit" : `Album „${S.marke || "Filmlabor"} · ${R.title}“, 5 Sterne = Favorit`, run: () => share("photos")},
@@ -1012,6 +1016,16 @@ function bind() {
   $$("input[name=eng]", m).forEach(i => i.onchange = async () => {
     const r = await api("/api/settings", {engine: i.value});
     if (r.ok) { S.settings = r.settings; toast(i.value === "eigen" ? "Neue Filme werden mit der eigenen Simulation entwickelt." : "Neue Filme werden mit spektrafilm entwickelt."); keepScroll(render); }
+  });
+  $$("[data-redev]", m).forEach(el => el.onclick = async () => {
+    const cr = S.card_rolls.find(x => x.key === el.dataset.redev), a = S.rolls.find(x => x.key === el.dataset.redev);
+    const ok = await confirmDialog({title: `„${a ? a.title : cr.film_name}“ neu entwickeln?`,
+      body: `<p>Das Labor entwickelt den Film noch einmal von der Karte, mit der Simulation und Qualität, die oben gewählt sind. Die neuen Abzüge ersetzen die bisherigen.</p>
+        <p class="note">Sterne, Markierungen und Umschlag bleiben. Der bisherige Stand bleibt als Sicherung im Filmordner. Im Labor gelöschte Bilder kommen nicht zurück.</p>`,
+      ok: "Neu entwickeln"});
+    if (!ok) return;
+    el.disabled = true; const r = await api("/api/develop", {card: S.card, key: el.dataset.redev, quality});
+    if (!r.ok) toast(r.error, {err: true}); else toast("Wird entwickelt … Fortschritt links unter „Aktivität“."); refresh();
   });
   $$("[data-dev]", m).forEach(el => el.onclick = async () => {
     el.disabled = true; const r = await api("/api/develop", {card: S.card, key: el.dataset.dev, quality});

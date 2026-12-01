@@ -413,8 +413,61 @@ def delete_frames(items: list[tuple[str, int]]) -> dict:
     return {"token": token, "count": count}
 
 
+GANZE = "ganze_filme.json"      # im Papierkorb eines Löschvorgangs: welche ganzen Filme darin liegen
+
+
+def _busy_folder(name: str) -> bool:
+    with _cv:
+        return any(j.folder_name == name and j.state in ("wartet", "läuft") for j in _jobs)
+
+
+def delete_rolls(roll_ids: list[str]) -> dict:
+    """Ganze Filme löschen: Der Filmordner (Abzüge, Negative, Sterne, Umschlag) wandert als Ganzes
+    in den Papierkorb des Labors. Rückgängig mit restore_frames(token), nach 30 Tagen weg.
+    Karte und Originaldateien bleiben unberührt; der Film lässt sich also neu entwickeln."""
+    folders = [_roll_folder(r) for r in dict.fromkeys(roll_ids)]
+    if not folders:
+        raise ValueError("Kein Film ausgewählt.")
+    for f in folders:
+        if _busy_folder(f.name):
+            raise RuntimeError("Dieser Film wird gerade entwickelt. Lösche ihn, wenn er fertig ist.")
+    token = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 1000000:06d}"
+    dest = ARCHIVE / TRASH / token
+    gone = []
+    with _lock:
+        dest.mkdir(parents=True, exist_ok=True)
+        for folder in folders:
+            meta = _normalize(_read_json(folder / "film.json", {}), folder)
+            shutil.move(str(folder), dest / folder.name)
+            gone.append({"folder": folder.name, "title": meta["title"], "frames": len(meta["frames"]),
+                         "film_name": meta.get("film_name", "")})
+        _write_json(dest / GANZE, {"at": time.strftime("%Y-%m-%d %H:%M"), "rolls": gone})
+    return {"token": token, "count": len(gone), "frames": sum(g["frames"] for g in gone)}
+
+
+def _restore_rolls(token: str) -> int:
+    """Ganze Filme eines Löschvorgangs zurückholen. Ist der Name inzwischen belegt (der Film wurde
+    neu entwickelt), kommt der alte Stand unter „… (2)“ zurück."""
+    src = ARCHIVE / TRASH / token
+    info = _read_json(src / GANZE, {})
+    count = 0
+    with _lock:
+        for r in info.get("rolls", []):
+            if not (src / r["folder"]).is_dir():
+                continue
+            target, n = ARCHIVE / r["folder"], 2
+            while target.exists():
+                target, n = ARCHIVE / f"{r['folder']} ({n})", n + 1
+            shutil.move(str(src / r["folder"]), target)
+            count += r.get("frames", 0)
+        shutil.rmtree(src, ignore_errors=True)
+    return count
+
+
 def restore_frames(token: str) -> int:
-    """Gelöschte Bilder eines Löschvorgangs zurückholen."""
+    """Gelöschte Bilder (oder ganze Filme) eines Löschvorgangs zurückholen."""
+    if (ARCHIVE / TRASH / token / GANZE).exists():
+        return _restore_rolls(token)
     count = 0
     with _lock:
         for meta_file in ARCHIVE.glob("*/film.json"):
@@ -443,13 +496,18 @@ def restore_frames(token: str) -> int:
 
 
 def trash_info() -> dict:
-    n, size = 0, 0
+    n, size, rolls = 0, 0, []
     for meta_file in ARCHIVE.glob("*/film.json") if ARCHIVE.exists() else []:
         n += sum(len(e.get("frames", [])) for e in _read_json(meta_file, {}).get("geloescht", []))
     t = ARCHIVE / TRASH
     if t.exists():
         size = sum(p.stat().st_size for p in t.rglob("*") if p.is_file())
-    return {"frames": n, "mb": round(size / 1e6)}
+        for g in sorted(t.glob("*/" + GANZE), reverse=True):
+            info = _read_json(g, {})
+            for r in info.get("rolls", []):
+                rolls.append({**r, "token": g.parent.name, "at": info.get("at", "")})
+                n += r.get("frames", 0)
+    return {"frames": n, "mb": round(size / 1e6), "rolls": rolls}
 
 
 def empty_trash(older_than_days: float = 0) -> int:
@@ -475,6 +533,20 @@ def empty_trash(older_than_days: float = 0) -> int:
                 raw_meta["geloescht"] = keep
                 _write_json(meta_file, raw_meta)
         t = ARCHIVE / TRASH
+        # ganze Filme: samt der Bilder, die vorher schon einzeln aus ihnen gelöscht wurden
+        for g in list(t.glob("*/" + GANZE)) if t.exists() else []:
+            info = _read_json(g, {})
+            try:
+                when = time.mktime(time.strptime(info.get("at", ""), "%Y-%m-%d %H:%M"))
+            except ValueError:
+                when = 0
+            if older_than_days and when > limit:
+                continue
+            for r in info.get("rolls", []):
+                for e in _read_json(g.parent / r["folder"] / "film.json", {}).get("geloescht", []):
+                    shutil.rmtree(t / e.get("token", "-") / r["folder"], ignore_errors=True)
+                gone += r.get("frames", 0)
+            shutil.rmtree(g.parent, ignore_errors=True)
         if t.exists():
             for d in t.iterdir():
                 if d.is_dir() and not any(d.iterdir()):
@@ -622,14 +694,19 @@ def enqueue_card_roll(card: Path, roll: cardmod.Roll, quality: str = "fast") -> 
         sources.append(Source(fr.number, fr.time, raw, jpg))
     date = roll.first_time[:10] or "ohne Datum"
     title = f"{'Film' if marke.SPRACHE == 'de' else 'Roll'} {roll.number:02d} – {stock.name}"   # steht auch auf dem Kontaktabzug
+    folder_name = cardmod.safe_folder_name(f"{title} ({date})")
+    # Schon entwickelt? Dann in denselben Ordner (Sterne und Umschlag bleiben), mit seinem Titel
+    vorhanden = next((r for r in list_rolls() if r.get("key") == roll.key), None)
+    if vorhanden:
+        folder_name, title = vorhanden["id"], vorhanden["title"]
     # im Labor gelöschte Bilder nicht wieder entwickeln
-    old = _read_json(ARCHIVE / cardmod.safe_folder_name(f"{title} ({date})") / "film.json", {})
+    old = _read_json(ARCHIVE / folder_name / "film.json", {})
     if old.get("key") == roll.key:
         deleted = {int(f["number"]) for e in old.get("geloescht", []) for f in e.get("frames", [])}
         sources = [s for s in sources if s.number not in deleted]
     return _enqueue(Job(id=f"job{time.time_ns()}", key=roll.key, title=title, film_id=roll.film,
                         source_kind="rx100", sources=sources, quality=quality, roll_number=roll.number,
-                        folder_name=cardmod.safe_folder_name(f"{title} ({date})")))
+                        folder_name=folder_name))
 
 
 def enqueue_import(files: list[Path], film_id: str, title: str | None, quality: str = "fast") -> Job:

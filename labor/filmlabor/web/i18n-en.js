@@ -609,3 +609,42 @@ I18N.add({
   [/^Das war (.+)$/, (m, x) => `That was ${x}`],
   [/^Auf der Kamera zuletzt: (.+)$/, (m, x) => `Last on the camera: ${x}`],
 ]);
+
+// Ganze Filme löschen, Papierkorb mit Wiederherstellen, neu von der Karte entwickeln
+I18N.add({
+  "Gelöschte Bilder und Filme (30 Tage aufbewahrt)": "Deleted frames and rolls (kept for 30 days)",
+  "Film löschen (in den Papierkorb des Labors)": "Delete roll (to the lab's trash)",
+  "Film löschen …": "Delete roll …",
+  "In den Papierkorb des Labors, 30 Tage wiederherstellbar": "To the lab's trash, restorable for 30 days",
+  "Film löschen": "Delete roll",
+  "# Filme löschen?": "Delete # rolls?",
+  "# Abzüge mit Negativen (RAW), Sternen und Umschlag kommen in den": "# prints with their negatives (RAW), stars and envelope go to the",
+  "# Abzug mit Negativen (RAW), Sternen und Umschlag kommen in den": "# print with its negative (RAW), stars and envelope go to the",
+  ". Dort bleiben sie 30 Tage und lassen sich bis dahin wiederherstellen.": ". They stay there for 30 days and can be restored until then.",
+  "Die Speicherkarte und deine Originaldateien bleiben unverändert. Du kannst den Film also jederzeit neu entwickeln.":
+    "The memory card and your original files stay unchanged, so you can develop the roll again at any time.",
+  "# Filme sind im Papierkorb.": "# rolls are in the trash.",
+  "# Film ist im Papierkorb.": "# roll is in the trash.",
+  "# Filme sind wieder da.": "# rolls are back.",
+  "# Film ist wieder da.": "# roll is back.",
+  "Der Film ist wieder in der Bibliothek.": "The roll is back in the library.",
+  "Gelöschte Filme": "Deleted rolls",
+  "Wiederherstellen": "Restore",
+  "Einzelne Bilder holst du direkt nach dem Löschen über „Rückgängig“ zurück.": "Get single frames back right after deleting with “Undo”.",
+  "Neu entwickeln": "Develop again",
+  "Noch einmal von der Karte entwickeln, mit den Einstellungen oben": "Develop again from the card, with the settings above",
+  "Das Labor entwickelt den Film noch einmal von der Karte, mit der Simulation und Qualität, die oben gewählt sind. Die neuen Abzüge ersetzen die bisherigen.":
+    "The lab develops the roll again from the card, with the simulation and quality chosen above. The new prints replace the old ones.",
+  "Sterne, Markierungen und Umschlag bleiben. Der bisherige Stand bleibt als Sicherung im Filmordner. Im Labor gelöschte Bilder kommen nicht zurück.":
+    "Stars, flags and envelope stay. The previous prints are kept as a backup in the roll's folder. Frames deleted in the lab don't come back.",
+  "Kein Film ausgewählt.": "No roll selected.",
+  "Dieser Film wird gerade entwickelt. Lösche ihn, wenn er fertig ist.": "This roll is being developed right now. Delete it when it's done.",
+}, [
+  [/^Film „(.+)“ löschen\?$/s, (m, t) => `Delete roll “${I18N.t(t)}”?`],
+  [/^„(.+)“ ist im Papierkorb\.$/s, (m, t) => `“${I18N.t(t)}” is in the trash.`],
+  [/^„(.+)“ ist wieder da\.$/s, (m, t) => `“${I18N.t(t)}” is back.`],
+  [/^„(.+)“ neu entwickeln\?$/s, (m, t) => `Develop “${I18N.t(t)}” again?`],
+  [/^(\d+) gelöschtes? Bild(?:er)? \((\d+) MB\), mit Abzug und Negativ\. Gelöschtes bleibt 30 Tage hier, danach räumt das Labor es beim Start weg\.$/,
+    (m, n, mb) => `${n} deleted ${n === "1" ? "frame" : "frames"} (${mb} MB), with print and negative. Deleted items stay here for 30 days; after that the lab clears them on start.`],
+  [/^gelöscht (.+)$/, (m, d) => `deleted ${d}`],
+]);

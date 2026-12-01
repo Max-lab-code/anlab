@@ -95,7 +95,56 @@ class Bibliothek(unittest.TestCase):
         self.assertEqual(library.empty_trash(30), 0)       # noch jung
         self.assertEqual(library.empty_trash(), 1)
         self.assertEqual(library.restore_frames(r["token"]), 0)
-        self.assertEqual(library.trash_info(), {"frames": 0, "mb": 0})
+        self.assertEqual(library.trash_info(), {"frames": 0, "mb": 0, "rolls": []})
+
+    def test_ganzen_film_loeschen_und_zurueckholen(self):
+        a = film_anlegen(library.ARCHIVE, "Film A")
+        b = film_anlegen(library.ARCHIVE, "Film B", n=2)
+        library.set_selection(a, 2, rating=5)
+        einzeln = library.delete_frames([(a, 3)])          # vorher ein Bild einzeln gelöscht
+        r = library.delete_rolls([a])
+        self.assertEqual((r["count"], r["frames"]), (1, 2))
+        self.assertEqual([x["id"] for x in library.list_rolls()], [b])
+        info = library.trash_info()
+        self.assertEqual([x["title"] for x in info["rolls"]], ["Film A"])
+        self.assertEqual(info["frames"], 2)                # das einzeln gelöschte Bild reist im Film mit
+        with self.assertRaises(ValueError):
+            library.delete_rolls(["gibt es nicht"])
+
+        self.assertEqual(library.restore_frames(r["token"]), 2)
+        fa = library.roll_detail(a)["frames"]
+        self.assertEqual([f["number"] for f in fa], [1, 2])
+        self.assertEqual(fa[1]["rating"], 5)               # Sterne kommen mit zurück
+        self.assertEqual(library.restore_frames(einzeln["token"]), 1)
+        self.assertEqual(len(library.roll_detail(a)["frames"]), 3)
+
+    def test_zurueckholen_wenn_name_belegt(self):
+        a = film_anlegen(library.ARCHIVE, "Film A")
+        r = library.delete_rolls([a])
+        film_anlegen(library.ARCHIVE, "Film A")             # inzwischen neu entwickelt
+        library.restore_frames(r["token"])
+        self.assertEqual(sorted(x["id"] for x in library.list_rolls()), ["Film A", "Film A (2)"])
+
+    def test_geloeschten_film_endgueltig_leeren(self):
+        a = film_anlegen(library.ARCHIVE, "Film A")
+        einzeln = library.delete_frames([(a, 1)])
+        library.delete_rolls([a])
+        self.assertEqual(library.empty_trash(30), 0)       # noch jung
+        self.assertEqual(library.empty_trash(), 2)
+        self.assertFalse((library.ARCHIVE / library.TRASH / einzeln["token"]).exists())
+        self.assertEqual(library.trash_info(), {"frames": 0, "mb": 0, "rolls": []})
+
+    def test_film_in_arbeit_nicht_loeschen(self):
+        a = film_anlegen(library.ARCHIVE, "Film A")
+        job = library.Job(id="j", key="k", title="t", film_id="portra400", source_kind="rx100", sources=[],
+                          folder_name=a, state="läuft")
+        alt = library._jobs[:]
+        library._jobs[:] = [job]
+        try:
+            with self.assertRaises(RuntimeError):
+                library.delete_rolls([a])
+        finally:
+            library._jobs[:] = alt
 
     def test_alle_bilder(self):
         film_anlegen(library.ARCHIVE, "Film A", zeit="2026-11-01")

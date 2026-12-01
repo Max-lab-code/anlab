@@ -212,6 +212,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "frame": library.set_crop(body["roll"], int(body["number"]), body.get("crop"))})
             if p == "/api/delete":
                 return self._json({"ok": True, **library.delete_frames([(it["roll"], int(it["number"])) for it in body["items"]])})
+            if p == "/api/rolls/delete":
+                return self._json({"ok": True, **library.delete_rolls(body["ids"])})
             if p == "/api/restore":
                 return self._json({"ok": True, "count": library.restore_frames(body["token"])})
             if p == "/api/trash/empty":
