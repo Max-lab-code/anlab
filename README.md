@@ -17,6 +17,8 @@ No RX100 III? Anlab also develops RAW files from other cameras, so you can use t
 
 © 2026 Max-lab-code · GPLv3
 
+If you enjoy Anlab, you can support it on [Ko-fi](https://ko-fi.com/maxlabcode) ☕
+
 ---
 
 ## The analog workflow
