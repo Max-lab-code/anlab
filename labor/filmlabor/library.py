@@ -621,7 +621,7 @@ def enqueue_card_roll(card: Path, roll: cardmod.Roll, quality: str = "fast") -> 
         raw, jpg = cardmod.resolve_files(card, fr)
         sources.append(Source(fr.number, fr.time, raw, jpg))
     date = roll.first_time[:10] or "ohne Datum"
-    title = f"Film {roll.number:02d} – {stock.name}"
+    title = f"{'Film' if marke.SPRACHE == 'de' else 'Roll'} {roll.number:02d} – {stock.name}"   # steht auch auf dem Kontaktabzug
     # im Labor gelöschte Bilder nicht wieder entwickeln
     old = _read_json(ARCHIVE / cardmod.safe_folder_name(f"{title} ({date})") / "film.json", {})
     if old.get("key") == roll.key:

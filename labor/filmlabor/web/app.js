@@ -890,7 +890,8 @@ async function impEntwickeln() {
   const basis = imp.title.trim() || `${(bilder.find(i => i.camera) || {}).camera || "Kamera"} – ${f.name}`;
   for (let k = 0; k < teile; k++) {
     const stueck = teile > 1 ? bilder.slice(k * pro, (k + 1) * pro) : bilder;
-    const title = teile > 1 ? `${basis} · Film ${k + 1} von ${teile}` : imp.title;
+    // Der Titel wird gespeichert und steht auf dem Kontaktabzug, deshalb gleich in der Sprache der Oberfläche
+    const title = teile > 1 ? `${basis} · ${I18N.lang === "en" ? `Roll ${k + 1} of ${teile}` : `Film ${k + 1} von ${teile}`}` : imp.title;
     const r = await api("/api/import/develop", {files: stueck.map(i => i.path), film: imp.film, title, quality});
     if (r.ok === false) { toast(r.error, {err: true}); refresh(); return; }
   }

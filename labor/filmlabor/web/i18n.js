@@ -29,16 +29,22 @@ const I18N = (() => {
     // Englisch schreibt Dezimalpunkt statt Komma (0,5 → 0.5)
     for (let i = 0; i < nums.length; i++) if (/^\d+,\d+$/.test(nums[i])) nums[i] = nums[i].replace(",", ".");
     if (nums.length && k1 in EN) { let i = 0; return EN[k1].replace(/#/g, () => nums[i++] ?? "#"); }
-    const quoted = [];
-    const k2 = k1.replace(QUOTED, (m, q) => (quoted.push(q), "„#“"));
+    // Zitate zuerst herausnehmen (mit ihren Zahlen, „Film 15 – Gold 200“ bleibt ganz), dann Zahlen außerhalb
+    const quoted = [], qnums = [];
+    const k2 = core.replace(QUOTED, (m, q) => (quoted.push(q), "„#“")).replace(NUM, m => (qnums.push(/^\d+,\d+$/.test(m) ? m.replace(",", ".") : m), "#"));
     if (quoted.length && k2 in EN) {
       let i = 0, j = 0;
-      // Platzhalter der Reihe nach füllen: „#“ zuerst mit den Zitaten, übrige # mit den Zahlen
-      return EN[k2].replace(/“#”|#/g, m => m === "#" ? (nums[j++] ?? "#") : `“${tr(quoted[i++])}”`);
+      // Platzhalter der Reihe nach füllen: „#“ mit den Zitaten, übrige # mit den Zahlen
+      return EN[k2].replace(/“#”|#/g, m => m === "#" ? (qnums[j++] ?? "#") : `“${tr(quoted[i++])}”`);
     }
     for (const [re, to] of EN_RE) {
       const m = core.match(re);
       if (m) return typeof to === "function" ? to(...m) : core.replace(re, to);
+    }
+    // Zusammengesetzte Zeilen („36 Bilder · Kodak Gold 200 · 3 Lieblinge“): jeden Teil einzeln
+    if (core.includes(" · ")) {
+      const teile = core.split(" · "), neu = teile.map(t => lookup(t) ?? t);
+      if (neu.some((t, i) => t !== teile[i])) return neu.join(" · ");
     }
     return null;
   }
