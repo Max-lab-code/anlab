@@ -130,7 +130,7 @@ function prevPrint() {
 // ---------- 3. Zum Schluss: Kontaktabzug, Negative, Notizen ----------
 function sleeveHtml() {
   const f = envFilm(); const kind = f.kind === "Schwarzweiß" ? "bw" : f.kind === "Diafilm" ? "slide" : "neg";
-  const edge = `${(f.manufacturer || "").toUpperCase()} ${(f.shortName || f.name).toUpperCase()}`;
+  const edge = (f.shortName || f.name).toUpperCase();   // Randbeschriftung ohne Herstellernamen
   const strips = [];
   for (let i = 0; i < R.frames.length; i += 6) strips.push(R.frames.slice(i, i + 6));
   return `<div class="sleeve ${kind}">${strips.map(s => `<div class="strip35">

@@ -579,7 +579,8 @@ function postfachHtml() {
 let bagFilter = {kind: "Alle", purpose: null, light: null};
 const LEVEL = {2: "Ideal", 1: "Geht gut", 0: "Eher nicht"};
 
-// Filmpatrone als Grafik (keine Herstellerlogos, nur Farben und Schrift)
+// Filmpatrone als Grafik: Farben ans Original angelehnt (Orientierung), aber ohne Herstellerlogo
+// und ohne Herstellernamen auf der Dose; der Hersteller steht nur im Text daneben.
 function canSvg(f, w = 220) {
   const [body, band, ink] = f.can || ["#888", "#444", "#fff"];
   const id = "c" + f.id;
@@ -604,9 +605,8 @@ function canSvg(f, w = 220) {
     <g clip-path="url(#${id}c)">
       <rect x="44" y="22" width="150" height="76" fill="${body}"/>
       <rect x="44" y="68" width="150" height="12" fill="${band}"/>
-      <text x="54" y="40" font-family="-apple-system, Helvetica" font-size="9" font-weight="700" letter-spacing="1.5" fill="${ink}" opacity=".85">${esc((f.manufacturer || "").toUpperCase())}</text>
-      <text x="54" y="${fs > 14 ? 60 : 58}" font-family="Barlow C, -apple-system, Helvetica" font-size="${fs}" font-weight="700" letter-spacing=".5" fill="${ink}">${esc(name)}</text>
-      <text x="186" y="${fs > 14 ? 60 : 58}" text-anchor="end" font-family="Barlow C, -apple-system, Helvetica" font-size="26" font-weight="700" fill="${ink}">${iso}</text>
+      <text x="54" y="${fs > 14 ? 52 : 50}" font-family="Barlow C, -apple-system, Helvetica" font-size="${fs}" font-weight="700" letter-spacing=".5" fill="${ink}">${esc(name)}</text>
+      <text x="186" y="${fs > 14 ? 52 : 50}" text-anchor="end" font-family="Barlow C, -apple-system, Helvetica" font-size="26" font-weight="700" fill="${ink}">${iso}</text>
       <text x="54" y="77.5" font-family="-apple-system, Helvetica" font-size="7" font-weight="700" letter-spacing="1.2" fill="${body}">${f.kind === "Diafilm" ? "SLIDE · E-6" : f.kind === "Schwarzweiß" ? "BLACK & WHITE" : f.kind === "Kinofilm" ? "MOTION PICTURE · ECN-2" : "COLOR NEGATIVE · C-41"}</text>
       <text x="186" y="92" text-anchor="end" font-family="-apple-system, Helvetica" font-size="7" font-weight="600" fill="${ink}" opacity=".75">${f.exposures} EXP</text>
       <rect x="44" y="22" width="150" height="76" fill="url(#${id}s)"/>
