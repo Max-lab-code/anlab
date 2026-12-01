@@ -44,13 +44,25 @@ Anlab runs locally on your Mac (only at `127.0.0.1`). Your photos never leave yo
 - A Mac with Apple silicon or Intel (tested on Apple silicon)
 - About 4 GB of free space for the setup
 
+## Download
+
+1. On this page, click the green **Code** button, then **Download ZIP**. You don't need a GitHub account.
+2. Double-click the ZIP in your Downloads folder to unpack it.
+3. Move the unpacked folder to where it should stay, for example your home folder. Do this before the setup: if you move it later, run the setup again.
+
 ## Setup
+
+You do this once. It needs an internet connection and takes a few minutes.
+
+1. Open **Terminal** (Applications → Utilities, or search for it with ⌘ Space).
+2. Type `cd ` (with a space after it), drag the Anlab folder from the Finder into the Terminal window and press Return.
+3. Type this and press Return:
 
 ```sh
 sh scripts/setup.sh
 ```
 
-This downloads everything into the folder `tools/` inside Anlab: Python 3.13 via [uv](https://github.com/astral-sh/uv), spektrafilm and its dependencies, and Sony-PMCA-RE for the camera app. Nothing outside the Anlab folder is changed.
+The setup downloads everything into the folder `tools/` inside Anlab: Python 3.13 via [uv](https://github.com/astral-sh/uv), spektrafilm and its dependencies, and Sony-PMCA-RE for the camera app. Nothing outside the Anlab folder is changed.
 
 ## Start and stop
 

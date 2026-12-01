@@ -28,7 +28,11 @@ if [ ! -d "$T/spektrafilm" ]; then
     mv "$T/spektrafilm.part" "$T/spektrafilm"
 fi
 PY=$(ls -d "$T"/python/cpython-3.13*/bin/python3.13 | head -1)
-[ -d "$T/labor-venv" ] || "$T/uv/uv" venv -q --python "$PY" "$T/labor-venv"
+# The environment points to Python by full path: rebuild it if the Anlab folder was moved
+if ! grep -qxF "home = $(dirname "$PY")" "$T/labor-venv/pyvenv.cfg" 2>/dev/null; then
+    rm -rf -- "$T/labor-venv"
+    "$T/uv/uv" venv -q --python "$PY" "$T/labor-venv"
+fi
 VIRTUAL_ENV="$T/labor-venv" "$T/uv/uv" pip install -q -e "$T/spektrafilm"
 
 # Sony-PMCA-RE (MIT license, https://github.com/ma1co/Sony-PMCA-RE), official release, checked
