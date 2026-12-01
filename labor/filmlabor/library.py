@@ -584,6 +584,15 @@ def jobs() -> list[dict]:
         return [j.as_dict() for j in _jobs[-12:]]
 
 
+def volume_busy(volume: Path) -> bool:
+    """Liest ein wartender oder laufender Auftrag noch Bilder von diesem Laufwerk?"""
+    def drauf(f: Path | None) -> bool:
+        return f is not None and (f == volume or volume in Path(f).parents)
+    with _cv:
+        return any(j.state in ("wartet", "läuft") and any(drauf(s.raw) or drauf(s.jpg) for s in j.sources)
+                   for j in _jobs)
+
+
 def _enqueue(job: Job) -> Job:
     global _worker
     from .eigen import katalog as eigen_katalog

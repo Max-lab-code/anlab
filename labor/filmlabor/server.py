@@ -238,7 +238,12 @@ class Handler(BaseHTTPRequestHandler):
                     subprocess.run(["open", str(target)], check=False)
                 return self._json({"ok": True})
             if p == "/api/eject":
-                r = subprocess.run(["diskutil", "eject", str(Path(body["card"]))], capture_output=True, text=True)
+                vol = importer.volume_of(body["card"])
+                if vol is None:
+                    return self._json({"ok": False, "message": "Das ist keine Speicherkarte."})
+                if library.volume_busy(vol):
+                    return self._json({"ok": False, "message": "Das Labor liest noch Bilder von der Karte. Warte, bis die Entwicklung fertig ist."})
+                r = subprocess.run(["diskutil", "eject", str(vol)], capture_output=True, text=True)
                 return self._json({"ok": r.returncode == 0, "message": (r.stdout + r.stderr).strip()})
         except Exception as e:  # noqa: BLE001
             return self._json({"ok": False, "error": str(e)}, 400)

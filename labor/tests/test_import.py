@@ -126,3 +126,40 @@ class CloudImport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Lichtwert(unittest.TestCase):
+    def test_sonne_16(self):
+        # „Sonne lacht, Blende 8“: f/16, 1/100 s, ISO 100 ist etwa Lichtwert 15
+        self.assertAlmostEqual(importer.lichtwert({"fnumber": 16, "exposure_s": 1 / 100, "iso": 100}), 14.6, places=1)
+
+    def test_iso_und_korrektur(self):
+        # Innenraum: f/2, 1/60 s, ISO 1600 → etwa 4; +1 EV Korrektur hebt den Wert um 1
+        ev = importer.lichtwert({"fnumber": 2, "exposure_s": 1 / 60, "iso": 1600})
+        self.assertAlmostEqual(ev, 3.9, places=1)
+        self.assertAlmostEqual(importer.lichtwert({"fnumber": 2, "exposure_s": 1 / 60, "iso": 1600, "bias_ev": 1.0}), ev + 1, places=1)
+
+    def test_ohne_angaben_oder_blitz(self):
+        self.assertIsNone(importer.lichtwert({}))
+        self.assertIsNone(importer.lichtwert({"fnumber": 4, "exposure_s": 1 / 60}))
+        self.assertIsNone(importer.lichtwert({"fnumber": 4, "exposure_s": 1 / 60, "iso": 400, "flash": True}))
+
+
+class Laufwerk(unittest.TestCase):
+    def test_volume_of(self):
+        self.assertIsNone(importer.volume_of("/Users/jemand/Bilder"))
+        self.assertIsNone(importer.volume_of("/Volumes"))
+        with mock.patch.object(Path, "resolve", lambda self: self):
+            self.assertEqual(importer.volume_of("/Volumes/KARTE/DCIM/100MSDCF"), Path("/Volumes/KARTE"))
+            self.assertEqual(importer.volume_of("/Volumes/KARTE"), Path("/Volumes/KARTE"))
+
+    def test_volume_busy(self):
+        from filmlabor import library
+        vol = Path("/Volumes/KARTE")
+        job = library.Job(id="j", key="k", title="t", film_id="portra400", source_kind="import",
+                          sources=[library.Source(1, "", vol / "DCIM" / "A.ARW")])
+        with mock.patch.object(library, "_jobs", [job]):
+            self.assertTrue(library.volume_busy(vol))
+            self.assertFalse(library.volume_busy(Path("/Volumes/ANDERE")))
+            job.state = "fertig"
+            self.assertFalse(library.volume_busy(vol))

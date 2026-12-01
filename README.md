@@ -80,8 +80,8 @@ sh scripts/anlab.sh stop
 
 ## How to use it
 
-1. **Import RAWs:** choose a memory card or a folder with RAW files (ARW, DNG, CR2, CR3, NEF, RAF, ORF, RW2, PEF, SRW). Each import becomes a roll. Files that are only in iCloud are downloaded when needed.
-2. **Pick a film:** every film comes with a short note on what it's good for (light, subjects, tips).
+1. **Import RAWs:** choose a memory card or a folder with RAW files (ARW, DNG, CR2, CR3, NEF, RAF, ORF, RW2, PEF, SRW). Each import becomes a roll; more frames than a roll holds are split into several rolls. Files that are only in iCloud are downloaded when needed.
+2. **Pick a film:** browse the whole catalog with filters for film type, light and subject. Every film comes with notes on what it's good for, and Anlab suggests films that suit the light in your photos.
 3. **Open the envelope:** the roll comes back sealed. Flip through the prints, give stars, keep or reject.
 4. **Compare films:** press `V` to see the same negative as other films, side by side or with a slider.
 5. **Lab workbench:** open a frame in the workbench (sidebar, or from the loupe) to follow it from exposure to scan and adjust it like in a darkroom.

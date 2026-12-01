@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import subprocess
 import threading
 import time
@@ -99,12 +100,35 @@ def aufnahmezeit(p: Path) -> str:
     return (_meta(p).get("date") or "").replace(":", "-", 2)
 
 
+def lichtwert(m: dict) -> float | None:
+    """Lichtwert der Szene (EV bei ISO 100) aus Blende, Zeit, ISO und Belichtungskorrektur.
+    Sonne etwa 15, bewölkt etwa 12, Innenraum etwa 6, Nacht unter 4. Mit Blitz oder ohne
+    vollständige Angaben gibt es keinen Wert, denn dann sagt die Belichtung nichts über das Licht."""
+    n, t, iso = m.get("fnumber"), m.get("exposure_s"), m.get("iso")
+    if not (n and t and iso) or m.get("flash"):
+        return None
+    try:
+        ev = math.log2(n * n / t) - math.log2(iso / 100) + (m.get("bias_ev") or 0.0)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return round(ev, 1)
+
+
+def volume_of(path: str) -> Path | None:
+    """Das Laufwerk unter /Volumes, auf dem `path` liegt (z. B. /Volumes/KARTE/DCIM → /Volumes/KARTE).
+    None für alles andere, auch für die Festplatte des Mac."""
+    p = Path(path).resolve()
+    if len(p.parts) < 3 or p.parts[:2] != ("/", "Volumes"):
+        return None
+    return Path("/Volumes", p.parts[2])
+
+
 def _eintrag(p: Path, already: set[str]) -> dict:
     cloud = in_cloud(p)
     m = {} if cloud else _meta(p)
     return {"path": str(p), "name": p.name, "date": aufnahmezeit(p), "camera": m.get("camera") or "",
             "summary": summary(m), "thumb": "" if cloud else "/thumb?path=" + _q(str(p)), "cloud": cloud,
-            "developed": f"{p}|{p.stat().st_size}" in already}
+            "ev": lichtwert(m), "developed": f"{p}|{p.stat().st_size}" in already}
 
 
 def scan(root: str, already: set[str]) -> dict:

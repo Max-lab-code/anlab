@@ -76,7 +76,12 @@ let R = null;                         // geöffneter Film
 let filter = "all", minStars = 3, cur = 0;
 let quality = "fast";
 let bagDraft = null;
-let imp = { sources: [], path: null, scan: null, sel: new Set(), film: "portra400", title: "", last: null, laden: null, ladenUhr: null };
+let imp = { sources: [], path: null, scan: null, sel: new Set(), film: "portra400", title: "", last: null, laden: null, ladenUhr: null,
+  nurNeu: false, aufteilen: true };
+let bagSaved = false;                 // Filmtasche gerade auf die Karte geschrieben: Auswerfen anbieten
+const merke = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ohne Speicher */ } };
+const gemerkt = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } };
+imp.film = gemerkt("impFilm", imp.film); imp.aufteilen = gemerkt("impAufteilen", imp.aufteilen);
 const seenDone = new Set();
 let dismissed = new Set();
 try { dismissed = new Set(JSON.parse(localStorage.getItem("dismissed") || "[]")); } catch (e) { /* ohne Speicher */ }
@@ -551,6 +556,14 @@ function cardHtml() {
   </div>`;
 }
 
+async function ejectCard(path) {
+  const r = await api("/api/eject", {card: path});
+  toast(r.ok ? "Karte ausgeworfen. Du kannst sie jetzt herausnehmen." : "Auswerfen ging nicht: " + r.message, {err: !r.ok});
+  if (r.ok) { bagSaved = false; if (imp.path && imp.path.startsWith(path.replace(/\/DCIM$/, "") + "/")) { imp.path = null; imp.scan = null; imp.sel.clear(); } }
+  if (view === "import") loadSources();
+  refresh();
+}
+
 // ---------- iCloud-Postfach (iPhone-Filmkamera) ----------
 // Teile, die in der öffentlichen Version (Anlab) fehlen, meldet der Server unter S.features.
 const has = (k) => !S || !S.features || S.features[k] !== false;
@@ -622,10 +635,14 @@ function initBag() {
   bagDraft = {name: (S.bag?.name ? S.bag.name.replace(/\s*\(\d\d\.\d\d\.?\)$/, "") : I18N.t("Neue Filmtasche")) + ` (${d.replace(/\.?$/, ".")})`, counts};
 }
 function filmById(id) { return S.catalog.find(f => f.id === id) || {id, name: id, shortName: id, iso: "", kind: "", can: ["#666", "#333", "#fff"], exposures: 36}; }
-function catalogFiltered() {
-  return S.catalog.filter(f => (bagFilter.kind === "Alle" ? f.kind !== "Test" : f.kind === bagFilter.kind) &&
-    (!bagFilter.purpose || (f.best || []).includes(bagFilter.purpose)) &&
-    (!bagFilter.light || (f.light || {})[bagFilter.light] === 2));
+function catalogFiltered(flt = bagFilter) {
+  const q = (flt.q || "").trim().toLowerCase();
+  const text = (f) => [f.name, f.shortName, f.manufacturer, f.tagline, f.description, ...(f.best || []), ...Object.values(f.traits || {})]
+    .map(x => I18N.t(String(x || ""))).join(" ").toLowerCase();
+  return S.catalog.filter(f => (flt.kind === "Alle" ? f.kind !== "Test" : f.kind === flt.kind) &&
+    (!flt.purpose || (f.best || []).includes(flt.purpose)) &&
+    (!flt.light || (f.light || {})[flt.light] === 2) &&
+    (!q || q.split(/\s+/).every(w => text(f).includes(w))));
 }
 function bagHtml() {
   initBag();
@@ -667,12 +684,14 @@ function bagHtml() {
           <div class="bi"><b>${esc(f.shortName || f.name)}</b><span class="note">${same && used(id) ? `${used(id)} entnommen · ` : ""}${f.kind || ""}</span></div>
           <div class="stepper"><button data-bd="-1" data-id="${id}">−</button><span class="n">${n}</span><button data-bd="1" data-id="${id}">+</button></div></div>`; }).join("")
         : `<div class="dropzone">${ic("import")}<span>Filme hierher ziehen<br>oder „In die Tasche“ klicken</span></div>`}</div>
-      <button class="btn primary lg" style="width:100%;justify-content:center;margin-top:14px" data-savebag ${total && S.card ? "" : "disabled"}>${ic("card")}Auf die Karte schreiben</button>
-      <div class="note" style="margin-top:8px;text-align:center">${S.card ? `Karte „${esc(S.card.split("/").pop())}“ ist verbunden.` : "Steck die Karte der Filmkamera ein, um die Tasche zu übertragen."}</div>
+      ${bagSaved && S.card ? `<div class="savedbox">${ic("check")}<div><b>Die Tasche ist auf der Karte.</b><span>Wirf die Karte aus und steck sie in die Kamera. Sie übernimmt die Tasche beim nächsten Öffnen der Filmauswahl.</span></div></div>
+        <button class="btn primary lg" style="width:100%;justify-content:center;margin-top:12px" data-ejectcard>${ic("eject")}Karte auswerfen</button>` : ""}
+      <button class="btn ${bagSaved && S.card ? "" : "primary"} lg" style="width:100%;justify-content:center;margin-top:${bagSaved && S.card ? 8 : 14}px" data-savebag ${total && S.card ? "" : "disabled"}>${ic("card")}Auf die Karte schreiben</button>
+      <div class="note" style="margin-top:8px;text-align:center">${S.card ? `Karte „${esc(S.card.split("/").pop())}“ ist verbunden.${bagSaved ? "" : ` <button class="linkbtn" data-ejectcard>Auswerfen</button>`}` : "Steck die Karte der Filmkamera ein, um die Tasche zu übertragen."}</div>
     </aside>
   </div>`;
 }
-function filmDetail(id) {
+function filmDetail(id, pick) {
   const f = filmById(id);
   const m = $("#modal");
   const n = bagCount(id);
@@ -691,19 +710,23 @@ function filmDetail(id) {
     </div>
     ${f.tip ? `<div class="tipbox"><b>Tipp</b> ${esc(f.tip)}</div>` : ""}
     <div class="note" style="margin-top:12px">Im Labor: ${esc(f.lab)}</div>
-    <div class="actions"><span class="note" style="margin-right:auto">${n ? `${n}× in der Tasche` : ""}</span>
-      <button class="btn" data-x>Schließen</button><button class="btn primary" data-addx="${f.id}">${ic("plus")}In die Tasche</button></div>
+    <div class="actions">${pick ? `<span style="margin-right:auto"></span><button class="btn" data-x>Zurück</button><button class="btn primary" data-addx="${f.id}">${ic("check")}Diesen Film nehmen</button>`
+      : `<span class="note" style="margin-right:auto">${n ? `${n}× in der Tasche` : ""}</span>
+      <button class="btn" data-x>Schließen</button><button class="btn primary" data-addx="${f.id}">${ic("plus")}In die Tasche</button>`}</div>
   </div>`;
   m.hidden = false;
-  const close = () => { m.hidden = true; document.removeEventListener("keydown", key, true); };
+  const close = () => { m.hidden = true; document.removeEventListener("keydown", key, true); if (pick) pick.back(); };
   const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
   document.addEventListener("keydown", key, true);
   $$("[data-x]", m).forEach(b => b.onclick = close);
   m.onclick = (e) => { if (e.target === m) close(); };
-  $("[data-addx]", m).onclick = () => { addToBag(id); close(); };
+  $("[data-addx]", m).onclick = () => {
+    if (pick) { m.hidden = true; document.removeEventListener("keydown", key, true); pick.choose(id); }
+    else { addToBag(id); close(); }
+  };
 }
 function addToBag(id, n = 1) {
-  initBag();
+  initBag(); bagSaved = false;
   bagDraft.counts[id] = Math.max(0, Math.min(99, (bagDraft.counts[id] || 0) + n));
   if (n > 0) toast(`${filmById(id).name} ist in der Tasche.`);
   if (view === "bag") keepScroll(render);
@@ -722,6 +745,33 @@ const impBilder = () => imp.scan ? imp.scan.days.flatMap(d => d.items) : [];
 const impCloudBilder = () => impBilder().filter(i => i.cloud);
 const impFooter = (it) => it.cloud ? `<span>${esc(it.name)}</span><span class="wolke">in der Cloud</span>` : `<span>${esc(it.name)}</span><span>${esc(it.summary)}</span>`;
 const impBild = (it) => it.cloud ? `<div class="cloudbild">${ic("cloud")}</div>` : `<img loading="lazy" src="${esc(it.thumb)}" alt="">`;
+// Nur neue Bilder zeigen: schon entwickelte ausblenden. Die Tage behalten ihre Nummer (data-day).
+const impTage = () => !imp.scan ? [] : imp.scan.days.map((d, di) => ({...d, di, items: imp.nurNeu ? d.items.filter(i => !i.developed) : d.items}))
+  .filter(d => d.items.length);
+const impSichtbar = () => impTage().flatMap(d => d.items);
+const impFilm = () => filmById(imp.film);
+// Ausgewählte Bilder in Aufnahmereihenfolge (so werden sie auch auf Filme verteilt)
+const impGewaehlt = () => impBilder().filter(i => imp.sel.has(i.path));
+const impProFilm = () => impFilm().exposures || 36;
+const impTeile = () => imp.aufteilen && imp.sel.size > impProFilm() ? Math.ceil(imp.sel.size / impProFilm()) : 1;
+
+// Lichtwert (EV bei ISO 100) aus Blende, Zeit und ISO, vom Server je Bild berechnet.
+// Der Median der Auswahl (sonst aller Bilder) schlägt eine Lichtsituation vor.
+const LICHT_STUFEN = [[15.5, "Schnee & Strand"], [13.5, "Sonnig"], [11, "Bewölkt"], [8, "Dämmerung"], [5, "Innen & Kunstlicht"], [-99, "Nacht"]];
+function impLicht() {
+  const quelle = imp.sel.size ? impGewaehlt() : impSichtbar();
+  const ev = quelle.map(i => i.ev).filter(v => typeof v === "number").sort((a, b) => a - b);
+  if (!ev.length) return null;
+  const med = ev.length % 2 ? ev[(ev.length - 1) / 2] : (ev[ev.length / 2 - 1] + ev[ev.length / 2]) / 2;
+  const licht = LICHT_STUFEN.find(([ab]) => med >= ab)[1];
+  return S.lights.includes(licht) ? {ev: med, licht, n: ev.length, auswahl: imp.sel.size > 0} : null;
+}
+function impSplitText() {
+  const n = imp.sel.size, pro = impProFilm();
+  if (n <= pro) return "";
+  const teile = Math.ceil(n / pro);
+  return `In ${teile} Filme zu je ${pro} Bildern aufteilen`;
+}
 function impZelle(path) { return $$("[data-ip]", $("#main")).find(el => el.dataset.ip === path); }
 
 // Cloud-Bilder laden: Der Mac holt sie im Hintergrund, jede Zelle wird einzeln getauscht. Nichts wird neu aufgebaut.
@@ -778,12 +828,18 @@ function impCloudLeiste() {
     $$("[data-ip].laedt", $("#main")).forEach(el => el.classList.remove("laedt"));
   }
 }
+function impFilmKnopf() {
+  const f = impFilm();
+  return `<button class="filmwahl" data-pickfilm title="Film wählen: alle Filme mit Infos und Filtern"><span class="mini">${canSvg(f, 58)}</span>
+    <span class="fw"><b>${esc(f.name)}</b><small>${esc(f.tagline || f.kind || "")}</small></span><span class="fwchange">Ändern</span></button>`;
+}
 function importHtml() {
   const all = imp.scan ? imp.scan.days.flatMap(d => d.items) : [];
   const srcs = imp.sources.filter(s => !s.filmkamera);
+  const fertig = all.filter(i => i.developed).length, neu = all.length - fertig;
   return `<div class="topbar"><div class="titles"><h1>RAWs importieren</h1><div class="meta">Bilder anderer Kameras, z. B. Sony Alpha 7C, wie einen Film entwickeln</div></div></div>
   <div class="content">
-    <div class="sources">${srcs.map(s => `<div class="source ${imp.path === s.path ? "on" : ""}" data-src="${esc(s.path)}">${ic(s.kind === "karte" ? "card" : "folder")}<div><b>${esc(s.name)}</b><small>${s.kind === "karte" ? "Speicherkarte" : esc(s.path)}</small></div></div>`).join("")}
+    <div class="sources">${srcs.map(s => `<div class="source ${imp.path === s.path ? "on" : ""}" data-src="${esc(s.path)}">${ic(s.kind === "karte" ? "card" : "folder")}<div><b>${esc(s.name)}</b><small>${s.kind === "karte" ? "Speicherkarte" : esc(s.path)}</small></div>${s.kind === "karte" ? `<button class="srceject" data-ejectsrc="${esc(s.path)}" title="Karte auswerfen">${ic("eject")}</button>` : ""}</div>`).join("")}
       <div class="source" data-choose>${ic("plus")}<div><b>Ordner wählen …</b><small>Ordner mit RAW-Dateien</small></div></div></div>
     ${qualityHtml()}
     <div id="cloudleiste" class="cloudleiste" hidden>${ic("cloud")}<div class="wort"><b class="text"></b><span class="hinweis"></span><div class="balken" hidden><i></i></div></div>
@@ -791,15 +847,20 @@ function importHtml() {
     ${!imp.path ? emptyHtml("import", "Quelle wählen", "Speicherkarte der Kamera einstecken oder einen Ordner mit RAW-Bildern wählen. Jeder Import wird ein eigener Film in der Bibliothek.") :
       !imp.scan ? `<div class="empty"><p>Lese Bilder …</p></div>` :
       !imp.scan.count ? emptyHtml("image", "Keine RAW-Dateien", "In diesem Ordner liegen keine RAW-Bilder.") :
-      imp.scan.days.map((d, di) => `<div class="day"><div class="dayhead"><b>${fmtDate(d.day)}</b><span>${plural(d.items.length, "Bild", "Bilder")}</span>
+      `<div class="toolbar imptools"><span class="note">${plural(all.length, "Bild", "Bilder")}${fertig ? ` · ${fertig} schon entwickelt` : ""}</span><span class="spacer"></span>
+        ${fertig ? `<button class="btn ghost" data-nurneu>${imp.nurNeu ? "Alle zeigen" : "Entwickelte ausblenden"}</button>` : ""}
+        ${neu ? `<button class="btn" data-neuwaehlen>${fertig ? `Alle neuen wählen (${neu})` : `Alle wählen (${neu})`}</button>` : ""}</div>
+      ${!impTage().length ? emptyHtml("check", "Alles entwickelt", "Alle Bilder in diesem Ordner sind schon als Film entwickelt.") : ""}` +
+      impTage().map(({di, ...d}) => `<div class="day"><div class="dayhead"><b>${fmtDate(d.day)}</b><span>${plural(d.items.length, "Bild", "Bilder")}</span>
         <button class="btn ghost" data-day="${di}">${d.items.every(i => imp.sel.has(i.path)) ? "Auswahl aufheben" : "Alle wählen"}</button></div>
         <div class="grid" style="--cell:180px">${d.items.map(it => `<div class="cell icell ${imp.sel.has(it.path) ? "sel" : ""}" data-ip="${esc(it.path)}">
           ${it.developed ? `<span class="done badge ok">${ic("check")}entwickelt</span>` : ""}<span class="tick">${ic("check")}</span>
           <div class="frame">${impBild(it)}</div>
           <div class="foot">${impFooter(it)}</div></div>`).join("")}</div></div>`).join("")}
     ${imp.scan && imp.scan.count ? `<div class="actionbar"><span class="count">${imp.sel.size} von ${all.length} gewählt</span>
-      <select id="impfilm" title="Film">${Object.entries(S.stocks).map(([id, s]) => `<option value="${id}" ${id === imp.film ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
+      ${impFilmKnopf()}
       <input type="text" id="imptitle" placeholder="Titel (optional), z. B. Lissabon" value="${esc(imp.title)}">
+      <label class="split" id="impsplit" ${impSplitText() ? "" : "hidden"} title="Ein echter Film hat nur ${impProFilm()} Bilder. Aufgeteilt wird nach Aufnahmezeit."><input type="checkbox" ${imp.aufteilen ? "checked" : ""}><span>${esc(impSplitText())}</span></label>
       <span style="flex:1"></span>
       <button class="btn ghost" data-selnone ${imp.sel.size ? "" : "hidden"}>Auswahl leeren</button>
       <button class="btn primary" data-impdev ${imp.sel.size ? "" : "disabled"}>Als Film entwickeln</button></div>` : ""}
@@ -810,14 +871,105 @@ function impAuswahlZeigen() {
   const m = $("#main");
   $$("[data-ip]", m).forEach(el => el.classList.toggle("sel", imp.sel.has(el.dataset.ip)));
   $$("[data-day]", m).forEach(el => {
-    const alle = imp.scan.days[+el.dataset.day].items.every(i => imp.sel.has(i.path));
+    const alle = impTagBilder(+el.dataset.day).every(i => imp.sel.has(i.path));
     el.textContent = alle ? "Auswahl aufheben" : "Alle wählen";
   });
   const zahl = imp.scan ? imp.scan.days.reduce((n, d) => n + d.items.length, 0) : 0;
   const z = $(".actionbar .count", m); if (z) z.textContent = `${imp.sel.size} von ${zahl} gewählt`;
   const leeren = $("[data-selnone]", m); if (leeren) leeren.hidden = !imp.sel.size;
   const los = $("[data-impdev]", m); if (los) los.disabled = !imp.sel.size;
+  const sp = $("#impsplit", m); if (sp) { const t = impSplitText(); sp.hidden = !t; $("span", sp).textContent = t; }
   impCloudLeiste();
+}
+const impTagBilder = (di) => (impTage().find(d => d.di === di) || {items: []}).items;
+
+async function impEntwickeln() {
+  const bilder = impGewaehlt(), f = impFilm(), teile = impTeile(), pro = impProFilm();
+  const cloud = bilder.some(i => i.cloud);
+  // Ohne Titel: wie das Labor ihn sonst bildet (Kamera – Film), damit die Teile zusammen erkennbar sind
+  const basis = imp.title.trim() || `${(bilder.find(i => i.camera) || {}).camera || "Kamera"} – ${f.name}`;
+  for (let k = 0; k < teile; k++) {
+    const stueck = teile > 1 ? bilder.slice(k * pro, (k + 1) * pro) : bilder;
+    const title = teile > 1 ? `${basis} · Film ${k + 1} von ${teile}` : imp.title;
+    const r = await api("/api/import/develop", {files: stueck.map(i => i.path), film: imp.film, title, quality});
+    if (r.ok === false) { toast(r.error, {err: true}); refresh(); return; }
+  }
+  toast(`${plural(bilder.length, "Bild wird", "Bilder werden")} als ${f.name} entwickelt${teile > 1 ? `, aufgeteilt in ${teile} Filme` : ""}.${cloud ? " Cloud-Bilder werden dabei geladen." : ""} Fortschritt links unter „Aktivität“.`);
+  imp.sel.clear(); impAuswahlZeigen(); refresh();
+}
+
+// Filmwahl beim Import: der ganze Katalog mit Infos und Filtern, wie in der Filmtasche
+let wahlFilter = {kind: "Alle", purpose: null, light: null, q: ""};
+function filmWahl() {
+  const m = $("#modal");
+  const licht = impLicht();
+  const wahlKarte = (f) => {
+    const lv = licht ? (f.light || {})[licht.licht] : undefined;
+    const tr = Object.entries(f.traits || {}).slice(0, 3);
+    return `<div class="fcard pick ${f.id === imp.film ? "in" : ""}" data-pick="${f.id}">
+      <div class="can">${canSvg(f)}</div>
+      <div class="fbody">
+        <div class="ftop"><b>${esc(f.name)}</b>${f.id === imp.film ? `<span class="badge accent">${ic("check")}Gewählt</span>` : ""}</div>
+        <div class="fmeta">${esc(f.kind)} · ISO ${f.iso} · ${f.exposures} Bilder</div>
+        <p>${esc(f.tagline || "")}</p>
+        ${tr.length ? `<dl class="ftraits">${tr.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
+        ${lv !== undefined ? `<div class="lichtfit l${lv}">${ic(licht.licht)}<span>Bei „${esc(licht.licht)}“: <b>${LEVEL[lv]}</b></span></div>` : ""}
+        <div class="lights">${S.lights.filter(l => (f.light || {})[l] === 2).map(l => `<span title="Ideal: ${esc(l)}">${ic(l)}</span>`).join("")}</div>
+        <div class="tags">${(f.best || []).slice(0, 4).map(b => `<span>${esc(b)}</span>`).join("")}</div>
+        <div class="factions"><button class="btn ghost" data-pdetail="${f.id}">Details</button><button class="btn primary" data-pick="${f.id}">Diesen Film nehmen</button></div>
+      </div></div>`;
+  };
+  const gitter = () => {
+    const list = catalogFiltered(wahlFilter), flt = wahlFilter.light || wahlFilter.purpose || wahlFilter.q;
+    return `${flt ? `<div class="note" style="margin:0 0 12px">${list.length} ${list.length === 1 ? "Film passt" : "Filme passen"}${wahlFilter.light ? ` · ideal bei „${esc(wahlFilter.light)}“` : ""}${wahlFilter.purpose ? ` · für ${esc(wahlFilter.purpose)}` : ""}
+        <button class="btn ghost" data-wreset style="height:22px;padding:0 8px;margin-left:6px">Filter zurücksetzen</button></div>` : ""}
+      ${list.length ? `<div class="catgrid">${list.map(wahlKarte).join("")}</div>` : emptyHtml("film", "Kein Film passt", "Für diese Kombination gibt es keinen Film. Lockere einen Filter.")}`;
+  };
+  const kopf = () => `<div class="pkhead"><div><h2>Film wählen</h2><div class="note">Alle Filme mit ihren Eigenschaften. Klick auf „Details“ zeigt alles über einen Film.</div></div>
+      <button class="btn icon ghost" data-x title="Schließen">${ic("x")}</button></div>
+    ${licht ? `<div class="tipbox lichttip">${ic(licht.licht)}<span>${licht.auswahl ? "Deine Auswahl hat" : "Deine Bilder haben"} einen Lichtwert um ${String(Math.round(licht.ev))}. Das ist typisch für <b>${esc(licht.licht)}</b>.</span>
+      ${wahlFilter.light === licht.licht ? "" : `<button class="btn" data-wlicht="${esc(licht.licht)}">Passende Filme zeigen</button>`}</div>` : ""}
+    <div class="pkfilter">
+      <div class="toolbar"><div class="seg">${["Alle", ...S.kinds].map(k => `<button data-wkind="${esc(k)}" class="${wahlFilter.kind === k ? "on" : ""}">${esc(k)}</button>`).join("")}</div>
+        <input type="search" id="wsuche" placeholder="Suchen, z. B. warm, Korn, Porträt" value="${esc(wahlFilter.q)}"></div>
+      <div class="chips"><span class="note flab">Licht</span>${S.lights.map(l => `<button class="chip lchip ${wahlFilter.light === l ? "on" : ""}" data-wlight="${esc(l)}" title="Filme, die bei „${esc(l)}“ ideal sind">${ic(l)}${esc(l)}</button>`).join("")}</div>
+      <div class="chips"><span class="note flab">Motiv</span>${S.purposes.map(p => `<button class="chip ${wahlFilter.purpose === p ? "on" : ""}" data-wpurpose="${esc(p)}">${esc(p)}</button>`).join("")}</div>
+    </div>`;
+  m.innerHTML = `<div class="box picker"><div class="pktop">${kopf()}</div><div class="pkgrid">${gitter()}</div></div>`;
+  m.hidden = false;
+  const close = () => { m.hidden = true; document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", key, true);
+  const choose = (id) => {
+    close(); imp.film = id; merke("impFilm", id);
+    const ab = $(".actionbar [data-pickfilm]"); if (ab) { ab.outerHTML = impFilmKnopf(); $(".actionbar [data-pickfilm]").onclick = filmWahl; }
+    const sp = $("#impsplit"); if (sp) { const t = impSplitText(); sp.hidden = !t; $("span", sp).textContent = t; sp.title = `Ein echter Film hat nur ${impProFilm()} Bilder. Aufgeteilt wird nach Aufnahmezeit.`; }
+    toast(`Film: ${filmById(id).name}`);
+  };
+  const neu = (nurGitter) => {
+    const g = $(".pkgrid", m), y = g.scrollTop;
+    if (!nurGitter) { $(".pktop", m).innerHTML = kopf(); bindKopf(); }
+    g.innerHTML = gitter(); g.scrollTop = nurGitter ? y : 0; bindGitter();
+  };
+  const bindKopf = () => {
+    $$("[data-x]", m).forEach(b => b.onclick = close);
+    $$("[data-wkind]", m).forEach(b => b.onclick = () => { wahlFilter.kind = b.dataset.wkind; neu(); });
+    $$("[data-wlight]", m).forEach(b => b.onclick = () => { wahlFilter.light = wahlFilter.light === b.dataset.wlight ? null : b.dataset.wlight; neu(); });
+    $$("[data-wpurpose]", m).forEach(b => b.onclick = () => { wahlFilter.purpose = wahlFilter.purpose === b.dataset.wpurpose ? null : b.dataset.wpurpose; neu(); });
+    const wl = $("[data-wlicht]", m); if (wl) wl.onclick = () => { wahlFilter.light = wl.dataset.wlicht; neu(); };
+    const su = $("#wsuche", m); if (su) su.oninput = () => { wahlFilter.q = su.value; neu(true); };
+  };
+  const bindGitter = () => {
+    const wr = $("[data-wreset]", m); if (wr) wr.onclick = () => { wahlFilter = {kind: wahlFilter.kind, purpose: null, light: null, q: ""}; neu(); };
+    $$("[data-pick]", m).forEach(el => el.onclick = (e) => { e.stopPropagation(); choose(el.dataset.pick); });
+    $$("[data-pdetail]", m).forEach(b => b.onclick = (e) => {
+      e.stopPropagation(); document.removeEventListener("keydown", key, true);
+      filmDetail(b.dataset.pdetail, {choose, back: filmWahl});
+    });
+  };
+  bindKopf(); bindGitter();
+  m.onclick = (e) => { if (e.target === m) close(); };
+  const aktiv = $(".fcard.in", m); if (aktiv && !wahlFilter.light && !wahlFilter.purpose && !wahlFilter.q) aktiv.scrollIntoView({block: "center"});
 }
 
 // ---------- Ereignisse ----------
@@ -864,7 +1016,8 @@ function bind() {
     el.disabled = true; const r = await api("/api/develop", {card: S.card, key: el.dataset.dev, quality});
     if (!r.ok) toast(r.error, {err: true}); else toast("Wird entwickelt … Fortschritt links unter „Aktivität“."); refresh();
   });
-  const ej = $("[data-eject]", m); if (ej) ej.onclick = async () => { const r = await api("/api/eject", {card: S.card}); toast(r.ok ? "Karte ausgeworfen." : "Auswerfen ging nicht: " + r.message, {err: !r.ok}); refresh(); };
+  const ej = $("[data-eject]", m); if (ej) ej.onclick = () => ejectCard(S.card);
+  $$("[data-ejectcard]", m).forEach(b => b.onclick = () => ejectCard(S.card));
   // Filmtasche
   $$("[data-kind]", m).forEach(b => b.onclick = () => { bagFilter.kind = b.dataset.kind; keepScroll(render); });
   $$("[data-purpose]", m).forEach(b => b.onclick = () => { bagFilter.purpose = bagFilter.purpose === b.dataset.purpose ? null : b.dataset.purpose; keepScroll(render); });
@@ -881,37 +1034,42 @@ function bind() {
     drop.ondragleave = (e) => { if (!drop.contains(e.relatedTarget)) drop.classList.remove("over"); };
     drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); const id = e.dataTransfer.getData("text/plain"); if (id) addToBag(id); };
   }
-  const bn = $("#bagname"); if (bn) bn.oninput = () => { bagDraft.name = bn.value; const same = S.bag && bn.value.trim() === S.bag.name;
+  const bn = $("#bagname"); if (bn) bn.oninput = () => { bagDraft.name = bn.value; bagSaved = false; const same = S.bag && bn.value.trim() === S.bag.name;
     const note = $("#bagnote"); note.className = "note" + (same ? " warn" : ""); note.textContent = same ? "Gleicher Name wie auf der Karte: verbrauchte Filme bleiben verbraucht." : "Neuer Name: die Tasche gilt als frisch gepackt."; };
   const sb = $("[data-savebag]", m); if (sb) sb.onclick = async () => {
     const films = Object.entries(bagDraft.counts).filter(([, n]) => n > 0).map(([film, count]) => ({film, count}));
     const r = await api("/api/bag", {card: S.card, name: bagDraft.name, films});
-    toast(r.ok ? "Filmtasche ist auf der Karte. Die Kamera übernimmt sie beim nächsten Öffnen der Filmauswahl." : r.error, {err: !r.ok});
-    if (r.ok) { bagDraft = null; lastSig = ""; refresh(); }
+    if (r.ok) toast("Filmtasche ist auf der Karte.", {action: "Karte auswerfen", onAction: () => ejectCard(S.card)});
+    else toast(r.error, {err: true});
+    if (r.ok) { bagDraft = null; bagSaved = true; lastSig = ""; refresh(); }
   };
   // Import
   $$("[data-src]", m).forEach(el => el.onclick = () => scanSource(el.dataset.src));
+  $$("[data-ejectsrc]", m).forEach(b => b.onclick = (e) => { e.stopPropagation(); ejectCard(b.dataset.ejectsrc); });
+  const nn = $("[data-nurneu]", m); if (nn) nn.onclick = () => {
+    imp.nurNeu = !imp.nurNeu;
+    if (imp.nurNeu) impBilder().filter(i => i.developed).forEach(i => imp.sel.delete(i.path));
+    keepScroll(render);
+  };
+  const nw = $("[data-neuwaehlen]", m); if (nw) nw.onclick = () => { impBilder().filter(i => !i.developed).forEach(i => imp.sel.add(i.path)); impAuswahlZeigen(); };
+  const pf = $("[data-pickfilm]", m); if (pf) pf.onclick = filmWahl;
+  const spl = $("#impsplit input", m); if (spl) spl.onchange = () => { imp.aufteilen = spl.checked; merke("impAufteilen", imp.aufteilen); };
   const ch = $("[data-choose]", m); if (ch) ch.onclick = async () => { const r = await api("/api/import/choose", {}); if (r.path) { await loadSources(); scanSource(r.path); } };
   $$("[data-ip]", m).forEach(el => el.onclick = (e) => {
-    const all = imp.scan.days.flatMap(d => d.items.map(i => i.path)); const p = el.dataset.ip;
+    const all = impSichtbar().map(i => i.path); const p = el.dataset.ip;
     if (e.shiftKey && imp.last) { const [a, b] = [all.indexOf(imp.last), all.indexOf(p)].sort((x, y) => x - y); all.slice(a, b + 1).forEach(x => imp.sel.add(x)); }
     else imp.sel.has(p) ? imp.sel.delete(p) : imp.sel.add(p);
     imp.last = p; impAuswahlZeigen();
   });
-  $$("[data-day]", m).forEach(el => el.onclick = () => { const d = imp.scan.days[+el.dataset.day]; const allSel = d.items.every(i => imp.sel.has(i.path));
-    d.items.forEach(i => allSel ? imp.sel.delete(i.path) : imp.sel.add(i.path)); impAuswahlZeigen(); });
+  $$("[data-day]", m).forEach(el => el.onclick = () => { const items = impTagBilder(+el.dataset.day); const allSel = items.every(i => imp.sel.has(i.path));
+    items.forEach(i => allSel ? imp.sel.delete(i.path) : imp.sel.add(i.path)); impAuswahlZeigen(); });
   const sn = $("[data-selnone]", m); if (sn) sn.onclick = () => { imp.sel.clear(); impAuswahlZeigen(); };
   const cloudAlle = $("[data-cloudalle]", m); if (cloudAlle) cloudAlle.onclick = () => impLaden(impCloudBilder().map(i => i.path));
   const cloudAusw = $("[data-cloudausw]", m); if (cloudAusw) cloudAusw.onclick = () => impLaden(impCloudBilder().filter(i => imp.sel.has(i.path)).map(i => i.path));
   const cloudStopp = $("[data-cloudstopp]", m); if (cloudStopp) cloudStopp.onclick = async () => { impLadenStand(await api("/api/import/laden", {stopp: true})); };
   if (view === "import") impCloudLeiste();
-  const f = $("#impfilm"); if (f) f.onchange = () => imp.film = f.value;
   const t = $("#imptitle"); if (t) t.oninput = () => imp.title = t.value;
-  const d = $("[data-impdev]", m); if (d) d.onclick = async () => {
-    const r = await api("/api/import/develop", {files: [...imp.sel], film: imp.film, title: imp.title, quality});
-    if (r.ok) { toast(`${plural(imp.sel.size, "Bild wird", "Bilder werden")} als ${S.stocks[imp.film].name} entwickelt. ${impBilder().some(i => i.cloud && imp.sel.has(i.path)) ? " Cloud-Bilder werden dabei geladen." : ""} Fortschritt links unter „Aktivität“.`); imp.sel.clear(); impAuswahlZeigen(); refresh(); }
-    else toast(r.error, {err: true});
-  };
+  const d = $("[data-impdev]", m); if (d) d.onclick = impEntwickeln;
 }
 function bindCells() {
   $$(".cell[data-i]").forEach(el => { el.onclick = (e) => cellClick(e, +el.dataset.i); el.ondblclick = (e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) openLoupe(+el.dataset.i); }; });

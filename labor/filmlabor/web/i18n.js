@@ -60,13 +60,17 @@ const I18N = (() => {
 
   const SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "CODE", "PRE"]);
   const ATTRS = ["title", "placeholder"];
+  const FIELDS = new Set(["INPUT", "TEXTAREA"]);
   function walk(root) {
     if (lang !== "en" || !root) return;
     if (root.nodeType === 3) { translateText(root); return; }
+    if (root.nodeType === 1 && FIELDS.has(root.nodeName) && !root.closest?.("[data-noi18n]")) { translateAttrs(root); return; }
     if (root.nodeType !== 1 || SKIP.has(root.nodeName) || root.closest?.("[data-noi18n]")) return;
     translateAttrs(root);
     const it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
-      acceptNode: n => n.nodeType === 1 && (SKIP.has(n.nodeName) || n.hasAttribute("data-noi18n")) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+      // Eingabefelder: nur den Platzhalter übersetzen, nie den Inhalt
+      acceptNode: n => n.nodeType === 1 && FIELDS.has(n.nodeName) && !n.hasAttribute("data-noi18n") ? (translateAttrs(n), NodeFilter.FILTER_REJECT)
+        : n.nodeType === 1 && (SKIP.has(n.nodeName) || n.hasAttribute("data-noi18n")) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     });
     for (let n = it.nextNode(); n; n = it.nextNode()) n.nodeType === 3 ? translateText(n) : translateAttrs(n);
   }
